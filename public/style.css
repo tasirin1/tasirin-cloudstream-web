@@ -98,3 +98,13 @@ video { aspect-ratio: 16 / 9; height: auto; max-height: 62vh; object-fit: contai
 @media (pointer: coarse) and (max-width: 700px) {
   .movie-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Poster tidak boleh mendorong kolom grid jadi raksasa. */
+.movie-card { min-width: 0; }
+.movie-card img { max-width: 100%; height: auto; }
+@media (pointer: coarse) {
+  .movie-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) and (pointer: fine) {
+  .movie-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+}
