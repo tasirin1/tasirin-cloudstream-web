@@ -64,3 +64,20 @@ html { font-size: 19px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; 
 input, button { font-size: 1.05rem; }
 .topbar { font-size: 1.1rem; }
 h2 { font-size: 1.6rem; }
+
+/* Kompatibilitas HP: layar sentuh selalu dapat tampilan besar,
+   walau browser melaporkan lebar viewport ala desktop. */
+@media (pointer: coarse) {
+  html { font-size: 23px; }
+  .layout { grid-template-columns: 1fr; padding: .7rem; }
+  .movie-grid { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+  .chat-panel { position: static; }
+  .chat-log { height: 300px; }
+  .detail-head img { width: 200px; }
+  button, input { min-height: 3rem; }
+}
+@media (max-width: 640px) {
+  .movie-grid { grid-template-columns: repeat(2, 1fr); }
+  .detail-head { flex-direction: column; }
+  .row { flex-wrap: wrap; }
+}
