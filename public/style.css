@@ -108,3 +108,9 @@ video { aspect-ratio: 16 / 9; height: auto; max-height: 62vh; object-fit: contai
 @media (min-width: 900px) and (pointer: fine) {
   .movie-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 }
+
+/* Grid film: 2 kolom di layar sempit tanpa syarat pointer. */
+.movie-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+@media (max-width: 760px) {
+  .movie-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
