@@ -81,3 +81,14 @@ h2 { font-size: 1.6rem; }
   .detail-head { flex-direction: column; }
   .row { flex-wrap: wrap; }
 }
+
+/* Penyeimbang HP: pas di layar, tidak meluber ke samping. */
+html, body { overflow-x: hidden; }
+.topbar h1, .topbar strong { font-size: clamp(1.05rem, 5vw, 1.4rem); }
+@media (pointer: coarse) {
+  html { font-size: 17.5px; }
+  .movie-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .7rem; }
+  .detail-head img { width: 140px; }
+  button, input { min-height: 2.7rem; }
+  .topbar { gap: .5rem; padding: .6rem .8rem; }
+}
