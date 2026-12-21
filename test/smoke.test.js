@@ -96,3 +96,17 @@ test('room: dua anggota sync chat + video', async (t) => {
   assert.equal(pause.state.playing, false);
   assert.equal(pause.state.position, 42);
 });
+
+test('moviebox: client token dan pemetaan item', () => {
+  const mb = require('../moviebox');
+  assert.match(mb._test.clientToken(), /^\d+,\w{32}$/);
+  const item = mb._test.toItem({
+    subjectId: '123', subjectType: 2, title: 'One Piece',
+    cover: { url: 'https://x.example/p.jpg' }, releaseDate: '2023-08-31',
+    detailPath: 'one-piece-abc',
+  });
+  assert.equal(item.type, 'series');
+  assert.equal(item.detailPath, 'one-piece-abc');
+  assert.equal(mb._test.toItem({ subjectId: '1', title: 'Film India', countryName: 'India' }), null);
+  assert.equal(mb.SECTIONS.length, 20);
+});

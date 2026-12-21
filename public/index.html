@@ -44,10 +44,34 @@
       </form>
       <p id="now-playing" class="muted"></p>
 
-      <h2>Katalog repository ekstensi</h2>
-      <p class="muted small">Daftar plugin dari repository yang diatur lewat env <code>EXTENSION_REPOS</code>. Plugin Android (.cs3) tidak jalan di browser, jadi katalog ini buat lihat provider yang tersedia; putar videonya pakai link langsung di atas.</p>
-      <div id="catalog" class="catalog"></div>
-      <p id="catalog-error" class="error"></p>
+      <nav class="menu row">
+        <button id="menu-home" type="button" class="primary">🏠 Beranda</button>
+        <button id="menu-catalog" type="button">🧩 Katalog repository</button>
+      </nav>
+
+      <section id="browse-view">
+        <form id="search-form" class="row">
+          <input id="search-input" placeholder="🔍 Cari film / series... mis. One Piece" autocomplete="off">
+          <button type="submit" class="primary">Cari</button>
+        </form>
+        <div id="sections" class="sections"></div>
+        <h2 id="browse-title">Trending</h2>
+        <div id="movie-grid" class="movie-grid"></div>
+        <p id="browse-error" class="error"></p>
+        <button id="load-more" type="button" class="hidden">Muat lagi</button>
+      </section>
+
+      <section id="detail-view" class="hidden">
+        <button id="detail-back" type="button">← Kembali</button>
+        <div id="detail-body"></div>
+      </section>
+
+      <section id="catalog-view" class="hidden">
+        <h2>Katalog repository ekstensi</h2>
+        <p class="muted small">Daftar plugin dari repository yang diatur lewat env <code>EXTENSION_REPOS</code>.</p>
+        <div id="catalog" class="catalog"></div>
+        <p id="catalog-error" class="error"></p>
+      </section>
     </div>
 
     <aside class="chat-panel">
@@ -62,6 +86,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script src="/moviebox-client.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

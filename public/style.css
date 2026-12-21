@@ -36,3 +36,20 @@ video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 14px
 .chat-msg { background: #232946; border-radius: 10px; padding: .45rem .65rem; word-break: break-word; }
 .chat-msg b { color: #8fb4ff; }
 .chat-msg.system { background: transparent; color: #aab3d6; text-align: center; font-size: .85rem; }
+
+.menu { margin: 1rem 0 .8rem; }
+#search-form { margin-bottom: .8rem; }
+.sections { display: flex; gap: .45rem; overflow-x: auto; padding-bottom: .5rem; }
+.sections button { white-space: nowrap; border-radius: 999px; padding: .4rem .85rem; }
+.sections button.active { background: #3b6fe0; border-color: #3b6fe0; }
+.movie-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .8rem; }
+.movie-card { background: #171b31; border: 1px solid #2b3257; border-radius: 12px; overflow: hidden; cursor: pointer; text-align: left; padding: 0; }
+.movie-card img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; background: #232946; }
+.movie-card .meta { padding: .55rem .65rem; }
+.movie-card h3 { margin: 0 0 .2rem; font-size: .9rem; line-height: 1.25; }
+.movie-card p { margin: 0; color: #aab3d6; font-size: .78rem; }
+#load-more { margin-top: 1rem; }
+.detail-head { display: flex; gap: 1rem; margin-top: 1rem; }
+.detail-head img { width: 140px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 12px; background: #232946; }
+.episodes, .sources { display: flex; flex-wrap: wrap; gap: .45rem; margin: .6rem 0 1rem; }
+.sources button { background: #1d3a2a; border-color: #2f6b4a; }

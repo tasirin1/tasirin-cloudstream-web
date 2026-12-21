@@ -61,6 +61,7 @@ function joinRoom() {
       msg.chat.forEach(renderChat);
       applyState(msg.state);
       loadCatalog();
+      loadSections();
     } else if (msg.type === 'members') {
       renderMembers(msg.members);
     } else if (msg.type === 'chat') {
@@ -143,9 +144,24 @@ function loadVideo(url) {
   }
 }
 
-function applyState(state) {
+async function applyState(state) {
   if (!state || !state.url) return;
   applyingRemote = true;
+  // URL bertanda tangan terikat IP peminta: anggota lain mengambil
+  // sumbernya sendiri dengan label/kualitas yang sama.
+  if (state.meta && state.meta.detailPath && window.MovieBoxClient) {
+    try {
+      const started = Date.now();
+      const own = await window.MovieBoxClient.sources(
+        state.meta.id, state.meta.detailPath, state.meta.se, state.meta.ep);
+      const match = own.find((x) => x.label === state.meta.label &&
+        x.quality === state.meta.quality) || own[0];
+      if (match) {
+        state = { ...state, url: match.url,
+          position: state.position + (state.playing ? (Date.now() - started) / 1000 : 0) };
+      }
+    } catch { /* pakai URL kiriman apa adanya */ }
+  }
   loadVideo(state.url);
   $('url-input').value = state.url;
   $('now-playing').textContent = state.by
@@ -217,4 +233,201 @@ async function loadCatalog() {
     box.textContent = '';
     $('catalog-error').textContent = 'Katalog gagal dimuat.';
   }
+}
+
+// ---------------------------------------------------------- menu & film
+
+let browseMode = { kind: 'section', key: '', name: 'Trending', page: 1 };
+
+function showView(name) {
+  $('browse-view').classList.toggle('hidden', name !== 'browse');
+  $('detail-view').classList.toggle('hidden', name !== 'detail');
+  $('catalog-view').classList.toggle('hidden', name !== 'catalog');
+  $('menu-home').classList.toggle('primary', name !== 'catalog');
+  $('menu-catalog').classList.toggle('primary', name === 'catalog');
+}
+$('menu-home').addEventListener('click', () => showView('browse'));
+$('menu-catalog').addEventListener('click', () => showView('catalog'));
+$('detail-back').addEventListener('click', () => showView('browse'));
+
+async function loadSections() {
+  try {
+    const data = await fetch('/api/movie/sections').then((r) => r.json());
+    const box = $('sections');
+    box.innerHTML = '';
+    data.sections.forEach((section, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = section.name;
+      if (index === 0) btn.classList.add('active');
+      btn.addEventListener('click', () => {
+        box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        browseMode = { kind: 'section', key: section.key, name: section.name, page: 1 };
+        loadBrowse(false);
+      });
+      box.appendChild(btn);
+    });
+    browseMode = { kind: 'section', key: data.sections[0].key, name: data.sections[0].name, page: 1 };
+    loadBrowse(false);
+  } catch {
+    $('browse-error').textContent = 'Menu film gagal dimuat.';
+  }
+}
+
+$('search-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = $('search-input').value.trim();
+  if (!q) return;
+  browseMode = { kind: 'search', key: q, name: `Hasil cari: ${q}`, page: 1 };
+  showView('browse');
+  loadBrowse(false);
+});
+$('load-more').addEventListener('click', () => {
+  browseMode.page += 1;
+  loadBrowse(true);
+});
+
+async function loadBrowse(append) {
+  $('browse-title').textContent = browseMode.name;
+  $('browse-error').textContent = '';
+  if (!append) $('movie-grid').innerHTML = '<p class="muted">Memuat film...</p>';
+  const url = browseMode.kind === 'search'
+    ? `/api/movie/search?q=${encodeURIComponent(browseMode.key)}&page=${browseMode.page}`
+    : `/api/movie/home?section=${encodeURIComponent(browseMode.key)}&page=${browseMode.page}`;
+  try {
+    const data = await fetch(url).then((r) => r.json());
+    if (data.error) throw new Error(data.error);
+    if (!append) $('movie-grid').innerHTML = '';
+    if (!data.items.length && !append) {
+      $('movie-grid').innerHTML = '<p class="muted">Nggak ada film di sini.</p>';
+    }
+    data.items.forEach((item) => $('movie-grid').appendChild(movieCard(item)));
+    $('load-more').classList.toggle('hidden', data.items.length < 10);
+  } catch (err) {
+    if (!append) $('movie-grid').innerHTML = '';
+    $('browse-error').textContent = `Film gagal dimuat: ${err.message}`;
+  }
+}
+
+function movieCard(item) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'movie-card';
+  const img = document.createElement('img');
+  img.src = item.poster;
+  img.alt = '';
+  img.loading = 'lazy';
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const title = document.createElement('h3');
+  title.textContent = item.title;
+  const sub = document.createElement('p');
+  sub.textContent = [item.year, item.type === 'series' ? 'Series' : 'Film',
+    item.rating ? `★ ${item.rating}` : ''].filter(Boolean).join(' · ');
+  meta.append(title, sub);
+  card.append(img, meta);
+  card.addEventListener('click', () => openDetail(item));
+  return card;
+}
+
+async function openDetail(item) {
+  showView('detail');
+  const body = $('detail-body');
+  body.innerHTML = '<p class="muted">Memuat detail...</p>';
+  let detail;
+  try {
+    detail = await fetch(`/api/movie/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
+      .then((r) => r.json());
+    if (detail.error) throw new Error(detail.error);
+  } catch (err) {
+    body.textContent = `Detail gagal dimuat: ${err.message}`;
+    return;
+  }
+  body.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'detail-head';
+  const img = document.createElement('img');
+  img.src = detail.poster;
+  img.alt = '';
+  const info = document.createElement('div');
+  const title = document.createElement('h2');
+  title.textContent = detail.title;
+  const sub = document.createElement('p');
+  sub.className = 'muted';
+  sub.textContent = [detail.year, detail.country, detail.genre,
+    detail.rating ? `★ ${detail.rating}` : ''].filter(Boolean).join(' · ');
+  const desc = document.createElement('p');
+  desc.textContent = detail.description;
+  info.append(title, sub, desc);
+  head.append(img, info);
+  body.appendChild(head);
+
+  const sourceBox = document.createElement('div');
+  const loadSources = async (se, ep, label) => {
+    sourceBox.innerHTML = '<p class="muted">Mencari sumber putar...</p>';
+    try {
+      const data = { sources: await window.MovieBoxClient.sources(
+        detail.id, detail.detailPath, se, ep) };
+      sourceBox.innerHTML = '';
+      if (!data.sources.length) {
+        sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
+        return;
+      }
+      const heading = document.createElement('h3');
+      heading.textContent = `Sumber putar ${label} (dub Indonesia paling atas)`;
+      const list = document.createElement('div');
+      list.className = 'sources';
+      data.sources.forEach((source) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}`;
+        btn.addEventListener('click', () => {
+          const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
+          loadVideo(url);
+          player.play().catch(() => {});
+          sendSync('url', {
+            url,
+            title: `${detail.title} ${label} [${source.label}]`,
+            meta: { id: detail.id, detailPath: detail.detailPath, se, ep,
+              label: source.label, quality: source.quality },
+          });
+          $('now-playing').textContent =
+            `Diputar buat room: ${detail.title} ${label} [${source.label}]`;
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+        list.appendChild(btn);
+      });
+      sourceBox.append(heading, list);
+    } catch (err) {
+      sourceBox.innerHTML = '';
+      const p = document.createElement('p');
+      p.className = 'error';
+      p.textContent = `Sumber gagal dimuat: ${err.message}`;
+      sourceBox.appendChild(p);
+    }
+  };
+
+  if (detail.type === 'series') {
+    const heading = document.createElement('h3');
+    heading.textContent = 'Episode';
+    const list = document.createElement('div');
+    list.className = 'episodes';
+    detail.episodes.forEach((episode) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = episode.name;
+      btn.addEventListener('click', () => loadSources(episode.se, episode.ep, episode.name));
+      list.appendChild(btn);
+    });
+    body.append(heading, list);
+  } else {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'primary';
+    btn.textContent = '▶ Putar film ini';
+    btn.addEventListener('click', () => loadSources(0, 0, ''));
+    body.appendChild(btn);
+  }
+  body.appendChild(sourceBox);
 }

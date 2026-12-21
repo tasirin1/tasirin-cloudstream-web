@@ -11,11 +11,18 @@ CloudStream versi web (MVP): nonton bareng dalam **room** yang tersinkron.
 - **Katalog repository ekstensi lewat env** — server membaca `EXTENSION_REPOS`
   (alamat `repo.json` CloudStream), mengikuti `pluginLists` di dalamnya, dan
   menampilkan daftar plugin/provider-nya di halaman utama.
-- **Player** — link HLS (`.m3u8`, via hls.js) dan MP4 langsung.
+- **Menu film** — kategori Trending, Hollywood, Horor Indonesia, Anime, Kartun,
+  dan genre lain; **pencarian film/series**; detail + daftar episode.
+- **Putar langsung tanpa tempel link** — sumber diambil dari API web MovieBox
+  langsung oleh browser pengguna (URL CDN bertanda tangan terikat IP peminta,
+  server datacenter ditolak CDN), dub Indonesia di urutan paling atas.
+  Anggota room lain mengambil sumbernya sendiri dengan label yang sama,
+  jadi tetap sinkron.
+- **Player** — MP4/HLS dari sumber film, atau link HLS/MP4 yang ditempel manual.
 
 > Catatan jujur: plugin CloudStream adalah file Android (`.cs3`) dan tidak bisa
-> dijalankan di browser. Katalog di sini menampilkan provider dari repository;
-> pemutaran memakai link video langsung yang ditempel ke room.
+> dijalankan di browser. Menu film memakai API web MovieBox (provider bawaan);
+> katalog repository tetap menampilkan provider dari env.
 
 ## Menjalankan lokal
 

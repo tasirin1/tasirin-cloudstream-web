@@ -4,6 +4,7 @@ const http = require('http');
 const path = require('path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
+const moviebox = require('./moviebox');
 
 const DEFAULT_REPOS = [
   'https://raw.githubusercontent.com/tasirin1/moviebox-tasirin/main/repo.json',
@@ -109,6 +110,7 @@ function publicState(state, now = Date.now()) {
     playing: state.playing,
     position: currentPosition(state, now),
     by: state.by,
+    meta: state.meta || null,
   };
 }
 
@@ -149,6 +151,150 @@ function createAppServer(options = {}) {
     res.json(catalogCache);
   });
 
+  // ---- MovieBox: menu kategori, pencarian, detail, sumber putar ----
+  const movieCache = new Map();
+  async function cached(key, ttlMs, fn) {
+    const hit = movieCache.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+    const value = await fn();
+    movieCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+  const movieRoute = (fn) => async (req, res) => {
+    try {
+      res.json(await fn(req));
+    } catch (err) {
+      res.status(502).json({ error: String(err.message || err) });
+    }
+  };
+
+  app.get('/api/movie/client-token', (req, res) => {
+    res.json({ token: moviebox.clientToken() });
+  });
+  app.get('/api/movie/sections', (req, res) => {
+    res.json({ sections: moviebox.SECTIONS.map(([key, name]) => ({ key, name })) });
+  });
+  app.get('/api/movie/home', movieRoute((req) => {
+    const section = cleanText(req.query.section, 80) || moviebox.SECTIONS[0][0];
+    const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
+    return cached(`home:${section}:${page}`, 5 * 60 * 1000, async () => ({
+      items: await moviebox.home(section, page),
+    }));
+  }));
+  app.get('/api/movie/search', movieRoute((req) => {
+    const q = cleanText(req.query.q, 100);
+    const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
+    if (!q) return { items: [] };
+    return cached(`search:${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
+      items: await moviebox.search(q, page),
+    }));
+  }));
+  app.get('/api/movie/detail', movieRoute((req) => {
+    const detailPath = cleanText(req.query.detailPath, 200);
+    if (!detailPath) throw new Error('detailPath kosong');
+    return cached(`detail:${detailPath}`, 10 * 60 * 1000, () => moviebox.detail(detailPath));
+  }));
+
+  // Sumber video didaftarkan server lalu diproksi, supaya header yang
+  // dibutuhkan CDN (Referer/Cookie) bisa dipasang dan semua anggota
+  // room memutar alamat yang sama.
+  const streamRegistry = new Map();
+  function registerStream(url, headers) {
+    const id = Math.random().toString(36).slice(2, 12);
+    streamRegistry.set(id, { url, headers: headers || {}, expires: Date.now() + 6 * 3600 * 1000 });
+    if (streamRegistry.size > 2000) {
+      for (const [key, value] of streamRegistry) {
+        if (value.expires < Date.now()) streamRegistry.delete(key);
+      }
+    }
+    return `/api/stream/${id}`;
+  }
+  function isPrivateHost(hostname) {
+    return hostname === 'localhost' || hostname.endsWith('.local') ||
+      /^(127\.|10\.|192\.168\.|169\.254\.|::1)/.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(hostname);
+  }
+
+  app.get('/api/movie/sources', movieRoute(async (req) => {
+    const id = cleanText(req.query.id, 40);
+    const detailPath = cleanText(req.query.detailPath, 200);
+    const se = Math.max(0, parseInt(req.query.se, 10) || 0);
+    const ep = Math.max(0, parseInt(req.query.ep, 10) || 0);
+    if (!id || !detailPath) throw new Error('id/detailPath kosong');
+    const sources = await moviebox.sources(id, detailPath, se, ep);
+    return {
+      sources: sources.map((s) => ({
+        label: s.label,
+        quality: s.quality,
+        codec: s.codec,
+        url: registerStream(s.url, s.headers),
+      })),
+    };
+  }));
+
+  app.get('/api/stream/:id', async (req, res) => {
+    const entry = streamRegistry.get(req.params.id);
+    if (!entry || entry.expires < Date.now()) {
+      res.status(404).send('Sumber kedaluwarsa, pilih lagi dari daftar sumber.');
+      return;
+    }
+    let upstream;
+    try {
+      const target = new URL(entry.url);
+      if (isPrivateHost(target.hostname)) throw new Error('host tidak diizinkan');
+      upstream = await fetch(entry.url, {
+        headers: {
+          ...entry.headers,
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
+          ...(req.headers.range ? { Range: req.headers.range } : {}),
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (err) {
+      res.status(502).send(`Gagal mengambil video: ${err.message}`);
+      return;
+    }
+    const contentType = upstream.headers.get('content-type') || '';
+    const isPlaylist = /mpegurl/i.test(contentType) || /\.m3u8($|\?)/i.test(entry.url);
+    res.status(upstream.status);
+    if (isPlaylist && upstream.ok) {
+      const text = await upstream.text();
+      const rewritten = text.split('\n').map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return line;
+        if (trimmed.startsWith('#')) {
+          return line.replace(/URI="([^"]+)"/g, (m, uri) =>
+            `URI="${registerStream(new URL(uri, entry.url).href, entry.headers)}"`);
+        }
+        return registerStream(new URL(trimmed, entry.url).href, entry.headers);
+      }).join('\n');
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      res.send(rewritten);
+      return;
+    }
+    for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const value = upstream.headers.get(header);
+      if (value) res.setHeader(header, value);
+    }
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+    const reader = upstream.body.getReader();
+    req.on('close', () => reader.cancel().catch(() => {}));
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!res.write(Buffer.from(value))) {
+          await new Promise((resolve) => res.once('drain', resolve));
+        }
+      }
+    } catch { /* klien putus di tengah */ }
+    res.end();
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
   const rooms = new Map();
@@ -159,7 +305,7 @@ function createAppServer(options = {}) {
         code,
         members: new Map(),
         chat: [],
-        state: { url: '', title: '', playing: false, position: 0, updatedAt: Date.now(), by: '' },
+        state: { url: '', title: '', playing: false, position: 0, updatedAt: Date.now(), by: '', meta: null },
       });
     }
     return rooms.get(code);
@@ -249,6 +395,14 @@ function createAppServer(options = {}) {
           if (!isHttpUrl(msg.url)) return;
           state.url = String(msg.url);
           state.title = cleanText(msg.title, 200);
+          state.meta = msg.meta && typeof msg.meta === 'object' ? {
+            id: cleanText(msg.meta.id, 40),
+            detailPath: cleanText(msg.meta.detailPath, 200),
+            se: Math.max(0, parseInt(msg.meta.se, 10) || 0),
+            ep: Math.max(0, parseInt(msg.meta.ep, 10) || 0),
+            label: cleanText(msg.meta.label, 60),
+            quality: Math.max(0, parseInt(msg.meta.quality, 10) || 0),
+          } : null;
           state.position = 0;
           state.playing = true;
         } else if (msg.action === 'play') {
