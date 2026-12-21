@@ -92,3 +92,9 @@ html, body { overflow-x: hidden; }
   button, input { min-height: 2.7rem; }
   .topbar { gap: .5rem; padding: .6rem .8rem; }
 }
+
+/* Player tetap 16:9 di HP dan grid poster tepat 2 kolom. */
+video { aspect-ratio: 16 / 9; height: auto; max-height: 62vh; object-fit: contain; }
+@media (pointer: coarse) and (max-width: 700px) {
+  .movie-grid { grid-template-columns: repeat(2, 1fr); }
+}
