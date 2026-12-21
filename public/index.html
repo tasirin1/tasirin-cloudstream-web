@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasirin CloudStream Web</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="login-screen" class="login-screen">
+  <section class="login-card">
+    <h1>🎬 Tasirin CloudStream Web</h1>
+    <p class="muted">Nonton bareng satu room: video tersinkron, ada chat-nya.</p>
+    <label>Nama kamu
+      <input id="name-input" maxlength="32" autocomplete="nickname" placeholder="mis. Tasirin">
+    </label>
+    <label>Kode room
+      <input id="room-input" maxlength="12" autocomplete="off" placeholder="mis. NONTON1">
+    </label>
+    <div class="row">
+      <button id="create-room" type="button">Buat room baru</button>
+      <button id="join-room" type="button" class="primary">Masuk room</button>
+    </div>
+    <p id="login-error" class="error" role="alert"></p>
+    <p class="muted small">Yang satu room bakal sinkron: link video, play/pause, dan posisi nontonnya sama.</p>
+  </section>
+</main>
+
+<main id="app-screen" class="app-screen hidden">
+  <header class="topbar">
+    <strong>🎬 CloudStream Web</strong>
+    <span>Room <b id="room-code"></b></span>
+    <button id="copy-invite" type="button">Salin undangan</button>
+    <span id="members" class="muted"></span>
+    <button id="leave-room" type="button">Keluar</button>
+  </header>
+
+  <section class="layout">
+    <div class="stage">
+      <video id="player" controls playsinline></video>
+      <form id="url-form" class="row">
+        <input id="url-input" placeholder="Tempel link video HLS (.m3u8) atau MP4, lalu putar buat semua">
+        <button type="submit" class="primary">Putar buat room</button>
+      </form>
+      <p id="now-playing" class="muted"></p>
+
+      <h2>Katalog repository ekstensi</h2>
+      <p class="muted small">Daftar plugin dari repository yang diatur lewat env <code>EXTENSION_REPOS</code>. Plugin Android (.cs3) tidak jalan di browser, jadi katalog ini buat lihat provider yang tersedia; putar videonya pakai link langsung di atas.</p>
+      <div id="catalog" class="catalog"></div>
+      <p id="catalog-error" class="error"></p>
+    </div>
+
+    <aside class="chat-panel">
+      <h2>Chat room</h2>
+      <div id="chat-log" class="chat-log"></div>
+      <form id="chat-form" class="row">
+        <input id="chat-input" maxlength="500" placeholder="Tulis pesan..." autocomplete="off">
+        <button type="submit" class="primary">Kirim</button>
+      </form>
+    </aside>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

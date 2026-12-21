@@ -1,0 +1,98 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const WebSocket = require('ws');
+const { createAppServer, parseRepos, fetchCatalog } = require('../server');
+
+test('parseRepos: env kosong pakai bawaan, env terisi dipisah koma/baris', () => {
+  assert.equal(parseRepos('').length, 1);
+  assert.deepEqual(
+    parseRepos('https://a.example/repo.json, https://b.example/repo.json\nbukan-url'),
+    ['https://a.example/repo.json', 'https://b.example/repo.json']
+  );
+});
+
+test('fetchCatalog: repo.json -> pluginLists -> plugins', async () => {
+  const pages = {
+    'https://x.example/repo.json': {
+      name: 'Repo X',
+      description: 'uji',
+      pluginLists: ['https://x.example/plugins.json'],
+    },
+    'https://x.example/plugins.json': [
+      { name: 'MovieBox', version: 73, language: 'id', tvTypes: ['Movie'], iconUrl: 'https://x.example/i.png' },
+      { internalName: 'TanpaNama' },
+      { bogus: true },
+    ],
+  };
+  const fetchFn = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => pages[url],
+  });
+  const catalog = await fetchCatalog(['https://x.example/repo.json'], fetchFn);
+  assert.equal(catalog.repos[0].name, 'Repo X');
+  assert.equal(catalog.plugins.length, 2);
+  assert.equal(catalog.plugins[0].name, 'MovieBox');
+  assert.equal(catalog.plugins[0].version, '73');
+});
+
+function waitFor(ws, type) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timeout menunggu ${type}`)), 5000);
+    ws.on('message', (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.type === type) {
+        clearTimeout(timer);
+        resolve(msg);
+      }
+    });
+  });
+}
+
+test('room: dua anggota sync chat + video', async (t) => {
+  const { server, wss } = createAppServer({ repos: [] });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { wss.close(); server.close(); });
+  const port = server.address().port;
+
+  const health = await fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.json());
+  assert.equal(health.ok, true);
+
+  const a = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const b = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  t.after(() => { a.close(); b.close(); });
+  await Promise.all([
+    new Promise((r) => a.once('open', r)),
+    new Promise((r) => b.once('open', r)),
+  ]);
+
+  const aJoined = waitFor(a, 'joined');
+  a.send(JSON.stringify({ type: 'join', name: 'Tasirin', room: 'nonton1' }));
+  assert.equal((await aJoined).room, 'NONTON1');
+
+  const bJoined = waitFor(b, 'joined');
+  b.send(JSON.stringify({ type: 'join', name: 'Alive', room: 'NONTON1' }));
+  assert.deepEqual((await bJoined).members.sort(), ['Alive', 'Tasirin']);
+
+  const chatSeen = waitFor(b, 'chat');
+  a.send(JSON.stringify({ type: 'chat', text: 'halo sayang' }));
+  const chat = await chatSeen;
+  // Pesan pertama yang sampai bisa system "Alive bergabung"; tunggu pesan chat aslinya.
+  const realChat = chat.message.system ? await waitFor(b, 'chat') : chat;
+  assert.equal(realChat.message.text, 'halo sayang');
+
+  const syncSeen = waitFor(b, 'sync');
+  a.send(JSON.stringify({ type: 'sync', action: 'url', url: 'https://x.example/film.m3u8', title: 'Film' }));
+  const sync = await syncSeen;
+  assert.equal(sync.state.url, 'https://x.example/film.m3u8');
+  assert.equal(sync.state.playing, true);
+  assert.equal(sync.state.by, 'Tasirin');
+
+  const pauseSeen = waitFor(a, 'sync');
+  b.send(JSON.stringify({ type: 'sync', action: 'pause', position: 42 }));
+  const pause = await pauseSeen;
+  assert.equal(pause.state.playing, false);
+  assert.equal(pause.state.position, 42);
+});
