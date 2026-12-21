@@ -53,3 +53,14 @@ video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 14px
 .detail-head img { width: 140px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 12px; background: #232946; }
 .episodes, .sources { display: flex; flex-wrap: wrap; gap: .45rem; margin: .6rem 0 1rem; }
 .sources button { background: #1d3a2a; border-color: #2f6b4a; }
+
+/* Tampilan HP: jangan kekecilan walau browser membuka mode desktop. */
+html { font-size: 19px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+@media (max-width: 1200px) { .layout { grid-template-columns: 1fr; } }
+.movie-grid { grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 1rem; }
+.movie-card h3 { font-size: 1.05rem; }
+.movie-card p { font-size: .92rem; }
+.sections button, .episodes button, .sources button { font-size: 1rem; padding: .65rem 1.1rem; }
+input, button { font-size: 1.05rem; }
+.topbar { font-size: 1.1rem; }
+h2 { font-size: 1.6rem; }
