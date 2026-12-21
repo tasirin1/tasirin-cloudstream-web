@@ -114,3 +114,10 @@ video { aspect-ratio: 16 / 9; height: auto; max-height: 62vh; object-fit: contai
 @media (max-width: 760px) {
   .movie-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
 }
+
+/* Tinggi player dikunci eksplisit 16:9 dari lebar layar. */
+video {
+  width: 100%;
+  height: min(56.25vw, 62vh) !important;
+  aspect-ratio: auto;
+}
