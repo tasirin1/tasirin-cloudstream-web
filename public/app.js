@@ -340,6 +340,7 @@ function movieCard(item) {
 
 async function openDetail(item) {
   showView('detail');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
   const body = $('detail-body');
   body.innerHTML = '<p class="muted">Memuat detail...</p>';
   let detail;
