@@ -38,7 +38,11 @@ $('create-room').addEventListener('click', () => {
 $('join-room').addEventListener('click', joinRoom);
 $('room-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
 
+let joining = false;
 function joinRoom() {
+  if (joining) return;
+  joining = true;
+  setTimeout(() => { joining = false; }, 3000);
   myName = $('name-input').value.trim().slice(0, 32);
   roomCode = $('room-input').value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   if (!myName || roomCode.length < 4) {
@@ -66,7 +70,7 @@ function joinRoom() {
       history.replaceState(null, '', `?room=${encodeURIComponent(msg.room)}`);
       renderMembers(msg.members);
       $('chat-log').innerHTML = '';
-      msg.chat.forEach(renderChat);
+      msg.chat.forEach((m) => renderChat(m, true));
       applyState(msg.state);
       $('chat-toggle').classList.remove('hidden');
       loadSections();
@@ -101,7 +105,7 @@ function renderMembers(members) {
   $('members').textContent = `👥 ${members.join(', ')}`;
 }
 
-function renderChat(message) {
+function renderChat(message, history = false) {
   const div = document.createElement('div');
   div.className = 'chat-msg' + (message.system ? ' system' : '');
   if (message.system) {
@@ -114,7 +118,7 @@ function renderChat(message) {
   const log = $('chat-log');
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
-  if (!message.system && message.name !== myName &&
+  if (!history && !message.system && message.name !== myName &&
       !document.body.classList.contains('chat-open')) {
     unreadChat += 1;
     $('chat-toggle').textContent = `💬 Chat (${unreadChat})`;
@@ -255,19 +259,17 @@ $('search-form').addEventListener('submit', (e) => {
   showView('browse');
   loadBrowse(false);
 });
-$('load-more').addEventListener('click', () => {
-  browseMode.page += 1;
-  loadBrowse(true);
-});
+$('load-more').addEventListener('click', () => loadBrowse(true));
 
 async function loadBrowse(append) {
   const seq = ++browseSeq;
   $('browse-title').textContent = browseMode.name;
   $('browse-error').textContent = '';
   if (!append) $('movie-grid').innerHTML = '<p class="muted">Memuat film...</p>';
+  const page = append ? browseMode.page + 1 : browseMode.page;
   const url = browseMode.kind === 'search'
-    ? `/api/movie/search?q=${encodeURIComponent(browseMode.key)}&page=${browseMode.page}`
-    : `/api/movie/home?section=${encodeURIComponent(browseMode.key)}&page=${browseMode.page}`;
+    ? `/api/movie/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
+    : `/api/movie/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
   try {
     const data = await fetch(url).then((r) => r.json());
     if (seq !== browseSeq) return;
@@ -276,6 +278,7 @@ async function loadBrowse(append) {
     if (!data.items.length && !append) {
       $('movie-grid').innerHTML = '<p class="muted">Nggak ada film di sini.</p>';
     }
+    browseMode.page = page;
     data.items.forEach((item) => $('movie-grid').appendChild(movieCard(item)));
     $('load-more').classList.toggle('hidden', data.items.length < 10);
   } catch (err) {
