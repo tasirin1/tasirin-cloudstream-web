@@ -128,7 +128,11 @@ window.MovieBoxClient = (() => {
     }
     const rank = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);
     const h264 = (s) => (/h264|avc/i.test(s.codec) ? 0 : 1);
-    out.sort((a, b) => rank(a) - rank(b) || h264(a) - h264(b) || b.quality - a.quality);
+    // Browser yang tak bisa h265: sumber h264 didahulukan dari label apa pun.
+    const probe = document.createElement('video');
+    const hevcOk = !!probe.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"');
+    out.sort((a, b) => (hevcOk ? 0 : h264(a) - h264(b)) ||
+      rank(a) - rank(b) || h264(a) - h264(b) || b.quality - a.quality);
     return out;
   }
 

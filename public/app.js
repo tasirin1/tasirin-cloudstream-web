@@ -386,24 +386,42 @@ async function openDetail(item) {
       heading.textContent = `Sumber putar ${label} (dub Indonesia paling atas)`;
       const list = document.createElement('div');
       list.className = 'sources';
-      data.sources.forEach((source) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}`;
-        btn.addEventListener('click', () => {
-          const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
-          loadVideo(url);
-          player.play().catch(() => {});
+      const attempt = (index) => {
+        const source = data.sources[index];
+        if (!source) {
+          $('now-playing').textContent = 'Semua sumber gagal diputar di browser ini.';
+          return;
+        }
+        const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
+        currentUrl = null;
+        loadVideo(url);
+        player.play().catch(() => {});
+        $('now-playing').textContent =
+          `Diputar buat room: ${detail.title} ${label} [${source.label}]`;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        const onError = () => { cleanup(); attempt(index + 1); };
+        const onReady = () => {
+          cleanup();
           sendSync('url', {
             url,
             title: `${detail.title} ${label} [${source.label}]`,
             meta: { id: detail.id, detailPath: detail.detailPath, se, ep,
               label: source.label, quality: source.quality },
           });
-          $('now-playing').textContent =
-            `Diputar buat room: ${detail.title} ${label} [${source.label}]`;
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        });
+        };
+        const cleanup = () => {
+          player.removeEventListener('error', onError);
+          player.removeEventListener('loadedmetadata', onReady);
+        };
+        player.addEventListener('error', onError);
+        player.addEventListener('loadedmetadata', onReady);
+      };
+      data.sources.forEach((source, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}` +
+          `${/h265|hevc/i.test(source.codec || '') ? ' (h265)' : ''}`;
+        btn.addEventListener('click', () => attempt(index));
         list.appendChild(btn);
       });
       sourceBox.append(heading, list);
