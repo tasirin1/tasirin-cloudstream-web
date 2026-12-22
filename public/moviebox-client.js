@@ -13,9 +13,9 @@ window.MovieBoxClient = (() => {
     return data.token;
   }
 
-  async function request(path, refererPath = '') {
+  async function request(path, forceHost = '') {
     let lastError = null;
-    for (const h of [host, ...HOSTS.filter((x) => x !== host)]) {
+    for (const h of forceHost ? [forceHost] : [host, ...HOSTS.filter((x) => x !== host)]) {
       const headers = {
         Accept: 'application/json',
         'Content-Type': 'application/json',
@@ -66,9 +66,9 @@ window.MovieBoxClient = (() => {
     const q =
       `subjectId=${id}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
       '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
-    for (const signType of [0, 1, 0, 1]) {
+    for (const [signType, h] of [[0, HOSTS[0]], [1, HOSTS[0]], [0, HOSTS[1]], [1, HOSTS[1]]]) {
       const data = await request(
-        `/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`).catch(() => null);
+        `/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`, h).catch(() => null);
       const streams = (data && data.streams) || [];
       if (streams.length) return streams;
     }
