@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin CloudStream Web</title>
-<link rel="stylesheet" href="/style.css?v=0.3.2">
+<link rel="stylesheet" href="/style.css?v=0.3.3">
 <style>
+.layout,.stage,#browse-view,#detail-view,#catalog-view,.sections,.menu,#movie-grid{min-width:0!important;max-width:100%!important}
 #movie-grid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:.8rem}
 #movie-grid .movie-card{width:100%;min-width:0}
 #movie-grid .movie-card img{width:100%;height:auto;display:block}
@@ -34,7 +35,7 @@
 
 <main id="app-screen" class="app-screen hidden">
   <header class="topbar">
-    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.3.2</span>
+    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.3.3</span>
     <span>Room <b id="room-code"></b></span>
     <button id="copy-invite" type="button">Salin undangan</button>
     <span id="members" class="muted"></span>
@@ -95,7 +96,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-<script src="/moviebox-client.js?v=0.3.2"></script>
-<script src="/app.js?v=0.3.2"></script>
+<script src="/moviebox-client.js?v=0.3.3"></script>
+<script src="/app.js?v=0.3.3"></script>
 </body>
 </html>
