@@ -305,3 +305,11 @@ body.chat-open #chat-toggle { display: none; }
   animation: danmaku-fly 9s linear forwards;
 }
 @keyframes danmaku-fly { to { transform: translateX(calc(-100vw - 100%)); } }
+/* Saat nonton: chat panel tetap di bawah player, bukan mengambang. */
+body.playing .chat-panel {
+  position: static; display: block; width: auto; max-height: none;
+  margin: .7rem 0 0; box-shadow: none;
+}
+body.playing .chat-log { max-height: 34vh; }
+body.playing #chat-toggle { display: none; }
+body.playing #chat-close { display: none; }
