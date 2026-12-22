@@ -452,7 +452,7 @@ function createAppServer(options = {}) {
 
       if (msg.type === 'sync') {
         const now = Date.now();
-        if (now - lastSyncAt < (msg.action === 'url' ? 1000 : 200)) return;
+        if ((msg.action === 'seek' || msg.action === 'url') && now - lastSyncAt < (msg.action === 'url' ? 500 : 200)) return;
         lastSyncAt = now;
         const state = room.state;
         const position = Number.isFinite(msg.position) ? Math.min(24 * 3600, Math.max(0, msg.position)) : currentPosition(state, now);

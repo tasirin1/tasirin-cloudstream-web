@@ -430,12 +430,14 @@ async function openDetail(item) {
         const onReady = () => {
           cleanup();
           document.body.classList.add('playing');
-          sendSync('url', {
+          const syncUrl = () => sendSync('url', {
             url,
             title: `${detail.title} ${label} [${source.label}]`,
             meta: { id: detail.id, detailPath: detail.detailPath, se, ep,
               label: source.label, quality: source.quality },
           });
+          syncUrl();
+          setTimeout(syncUrl, 1200);
         };
         const cleanup = () => {
           player.removeEventListener('error', onError);
