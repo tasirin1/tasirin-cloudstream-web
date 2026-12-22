@@ -212,3 +212,17 @@ input { padding: .3rem .65rem; font-size: .85rem; }
 @media (min-width: 900px) {
   #movie-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)) !important; }
 }
+/* Chat mengembang: panel melayang, info film sembunyi saat nonton. */
+body.playing #browse-view, body.playing #detail-view { display: none !important; }
+.chat-panel {
+  position: fixed; right: .6rem; bottom: 4.2rem; z-index: 50;
+  width: min(92vw, 380px); max-height: 55vh; overflow-y: auto;
+  display: none; box-shadow: 0 8px 30px rgba(0,0,0,.55);
+}
+body.chat-open .chat-panel { display: block; }
+#chat-toggle {
+  position: fixed; right: .8rem; bottom: .8rem; z-index: 51;
+  background: #e50914; border-color: #e50914; color: #fff; font-weight: 700;
+  padding: .5rem 1rem;
+}
+.chat-log { max-height: 38vh; overflow-y: auto; }

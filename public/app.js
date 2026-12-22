@@ -60,6 +60,7 @@ function joinRoom() {
       $('chat-log').innerHTML = '';
       msg.chat.forEach(renderChat);
       applyState(msg.state);
+      $('chat-toggle').classList.remove('hidden');
       loadSections();
     } else if (msg.type === 'members') {
       renderMembers(msg.members);
@@ -332,6 +333,7 @@ async function openDetail(item) {
         const onError = () => { cleanup(); attempt(index + 1); };
         const onReady = () => {
           cleanup();
+          document.body.classList.add('playing', 'chat-open');
           sendSync('url', {
             url,
             title: `${detail.title} ${label} [${source.label}]`,
@@ -386,3 +388,14 @@ async function openDetail(item) {
     body.appendChild(btn);
   }
 }
+
+$('stop-playing').addEventListener('click', () => {
+  player.pause();
+  document.body.classList.remove('playing');
+  $('player-box').classList.add('hidden');
+  showView('browse');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+$('chat-toggle').addEventListener('click', () => {
+  document.body.classList.toggle('chat-open');
+});
