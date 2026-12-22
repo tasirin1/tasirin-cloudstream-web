@@ -502,3 +502,8 @@ setInterval(() => {
 if ($('name-input').value.trim() && $('room-input').value.trim().length >= 4) {
   joinRoom();
 }
+
+$('fullscreen').addEventListener('click', () => {
+  const wrap = document.querySelector('.player-wrap');
+  if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
+});

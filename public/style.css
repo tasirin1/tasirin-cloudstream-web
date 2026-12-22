@@ -321,3 +321,5 @@ body.playing .chat-log { height: 18vh; max-height: 18vh; }
   flex: none; border-radius: 999px; padding: .35rem 1rem;
   min-height: 0; height: auto;
 }
+.player-wrap:fullscreen { background: #000; display: grid; place-items: center; }
+.player-wrap:fullscreen video { width: 100%; height: 100%; }
