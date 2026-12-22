@@ -142,8 +142,22 @@ function loadVideo(url) {
   }
 }
 
+let lastRemoteState = null;
 async function applyState(state) {
   if (!state || !state.url) return;
+  lastRemoteState = state;
+  // Detak posisi film yang sama: luruskan saja, jangan ambil sumber ulang.
+  if (currentUrl && player.readyState >= 1 &&
+      $('now-playing').textContent.includes(state.title || '___')) {
+    if (Math.abs((player.currentTime || 0) - state.position) > 2) {
+      player.currentTime = state.position;
+    }
+    if (state.playing && player.paused) {
+      player.play().then(() => $('sync-play').classList.add('hidden'))
+        .catch(() => $('sync-play').classList.remove('hidden'));
+    } else if (!state.playing && !player.paused) player.pause();
+    return;
+  }
   applyingRemote = true;
   setTimeout(() => { applyingRemote = false; }, 4000);
   // URL bertanda tangan terikat IP peminta: anggota lain mengambil
@@ -430,6 +444,9 @@ $('sidebar-close').addEventListener('click', closeSidebar);
 $('sidebar-overlay').addEventListener('click', closeSidebar);
 
 $('sync-play').addEventListener('click', () => {
+  if (lastRemoteState && Math.abs((player.currentTime || 0) - lastRemoteState.position) > 2) {
+    player.currentTime = lastRemoteState.position;
+  }
   player.play().then(() => $('sync-play').classList.add('hidden')).catch(() => {});
 });
 // Detak sinkron: yang memutar mengirim posisi tiap 5 detik,
