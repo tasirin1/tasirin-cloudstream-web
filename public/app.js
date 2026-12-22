@@ -409,3 +409,7 @@ $('chat-toggle').addEventListener('click', () => {
     $('chat-toggle').textContent = '💬 Chat';
   }
 });
+
+$('chat-close').addEventListener('click', () => {
+  document.body.classList.remove('chat-open');
+});

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin CloudStream Web</title>
-<link rel="stylesheet" href="/style.css?v=0.6.2">
+<link rel="stylesheet" href="/style.css?v=0.6.3">
 <style>
 .layout,.stage,#browse-view,#detail-view,#catalog-view,.sections,.menu,#movie-grid{min-width:0!important;max-width:100%!important}
 #movie-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:.55rem}
@@ -36,7 +36,7 @@
 
 <main id="app-screen" class="app-screen hidden">
   <header class="topbar">
-    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.6.2</span>
+    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.6.3</span>
     <span>Room <b id="room-code"></b></span>
     <button id="copy-invite" type="button">Salin undangan</button>
     <span id="members" class="muted"></span>
@@ -70,7 +70,7 @@
     </div>
 
     <aside class="chat-panel">
-      <h2>Chat room</h2>
+      <div class="row chat-head"><h2>Chat room</h2><button id="chat-close" type="button" aria-label="Tutup chat">✕</button></div>
       <div id="chat-log" class="chat-log"></div>
       <form id="chat-form" class="row">
         <input id="chat-input" maxlength="500" placeholder="Tulis pesan..." autocomplete="off">
@@ -82,7 +82,7 @@
 <button id="chat-toggle" type="button" class="hidden">💬 Chat</button>
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-<script src="/moviebox-client.js?v=0.6.2"></script>
-<script src="/app.js?v=0.6.2"></script>
+<script src="/moviebox-client.js?v=0.6.3"></script>
+<script src="/app.js?v=0.6.3"></script>
 </body>
 </html>

@@ -228,3 +228,6 @@ body.chat-open .chat-panel { display: block; }
 .chat-log { max-height: 38vh; overflow-y: auto; }
 .chat-panel { width: min(88vw, 340px); max-height: 42vh; background: rgba(17,23,34,.94); }
 .chat-log { max-height: 24vh; }
+.chat-head { justify-content: space-between; }
+.chat-head h2 { margin: .2rem 0; font-size: 1.05rem; }
+#chat-close { padding: .1rem .55rem; font-size: 1rem; line-height: 1.4; }
