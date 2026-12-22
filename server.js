@@ -160,6 +160,12 @@ function createAppServer(options = {}) {
     const hit = movieCache.get(key);
     if (hit && Date.now() - hit.at < ttlMs) return hit.value;
     const value = await fn();
+    if (movieCache.size >= 300) {
+      for (const [oldKey, old] of movieCache) {
+        if (Date.now() - old.at > 10 * 60 * 1000) movieCache.delete(oldKey);
+      }
+      while (movieCache.size >= 300) movieCache.delete(movieCache.keys().next().value);
+    }
     movieCache.set(key, { at: Date.now(), value });
     return value;
   }
@@ -208,6 +214,9 @@ function createAppServer(options = {}) {
     if (streamRegistry.size > 2000) {
       for (const [key, value] of streamRegistry) {
         if (value.expires < Date.now()) streamRegistry.delete(key);
+      }
+      while (streamRegistry.size > 2000) {
+        streamRegistry.delete(streamRegistry.keys().next().value);
       }
     }
     return `/api/stream/${id}`;
