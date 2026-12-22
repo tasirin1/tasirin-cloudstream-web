@@ -121,3 +121,17 @@ video {
   height: min(56.25vw, 62vh) !important;
   aspect-ratio: auto;
 }
+
+/* Grid poster dipaksa: 2 kolom HP, lebih banyak di layar lebar. */
+#movie-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: .8rem;
+}
+#movie-grid .movie-card { width: 100%; min-width: 0; }
+#movie-grid .movie-card img { width: 100%; height: auto; display: block; }
+@media (min-width: 900px) {
+  #movie-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)) !important; }
+}
+.menu { overflow-x: auto; padding-bottom: .3rem; }
+.menu button { white-space: nowrap; }
