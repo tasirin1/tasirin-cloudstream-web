@@ -200,7 +200,7 @@ function createAppServer(options = {}) {
     }));
   }));
   app.get('/api/movie/detail', movieRoute((req) => {
-    const detailPath = cleanText(req.query.detailPath, 200);
+    const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     if (!detailPath) throw new Error('detailPath kosong');
     return cached(`detail:${detailPath}`, 10 * 60 * 1000, () => moviebox.detail(detailPath));
   }));
@@ -249,9 +249,9 @@ function createAppServer(options = {}) {
 
   app.get('/api/movie/sources', movieRoute(async (req) => {
     const id = cleanText(req.query.id, 40);
-    const detailPath = cleanText(req.query.detailPath, 200);
-    const se = Math.max(0, parseInt(req.query.se, 10) || 0);
-    const ep = Math.max(0, parseInt(req.query.ep, 10) || 0);
+    const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
+    const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
+    const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));
     if (!id || !detailPath) throw new Error('id/detailPath kosong');
     const sources = await moviebox.sources(id, detailPath, se, ep);
     return {

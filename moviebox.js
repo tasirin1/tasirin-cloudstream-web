@@ -83,11 +83,11 @@ async function rawRequest(path, { method = 'GET', body = null, refererPath = '' 
       lastError = `non-JSON from ${host}`;
       continue;
     }
-    if (root.code === 0) {
+    if (root && root.code === 0) {
       mainHost = host;
       return root.data;
     }
-    lastError = `${root.code} ${root.message || ''}`.trim();
+    lastError = root ? `${root.code} ${root.message || ''}`.trim() : `respons kosong dari ${host}`;
     // Token basi: buang dan coba host berikutnya dengan client-token.
     if (/invalid token/i.test(lastError)) bearer = '';
   }
