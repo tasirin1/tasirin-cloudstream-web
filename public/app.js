@@ -135,7 +135,8 @@ function renderChat(message, history = false) {
     name.textContent = message.name + ': ';
     div.append(name, document.createTextNode(message.text));
   }
-  if (!history && !message.system && document.body.classList.contains('playing')) {
+  if (!history && !message.system && document.body.classList.contains('playing') &&
+      $('danmaku').childElementCount < 12) {
     const fly = document.createElement('div');
     fly.className = 'danmaku-msg';
     fly.textContent = `${message.name}: ${message.text}`;
@@ -310,6 +311,7 @@ async function loadBrowse(append) {
     data.items.forEach((item) => $('movie-grid').appendChild(movieCard(item)));
     $('load-more').classList.toggle('hidden', data.items.length < 10);
   } catch (err) {
+    if (seq !== browseSeq) return;
     if (!append) $('movie-grid').innerHTML = '';
     $('browse-error').textContent = `Film gagal dimuat: ${err.message}`;
   }
@@ -349,6 +351,7 @@ async function openDetail(item) {
     if (seq !== detailSeq) return;
     if (detail.error) throw new Error(detail.error);
   } catch (err) {
+    if (seq !== detailSeq) return;
     body.textContent = `Detail gagal dimuat: ${err.message}`;
     return;
   }
@@ -436,6 +439,7 @@ async function openDetail(item) {
       });
       sourceBox.append(heading, list);
     } catch (err) {
+      if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
       const p = document.createElement('p');
       p.className = 'error';

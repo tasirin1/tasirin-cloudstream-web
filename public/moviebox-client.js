@@ -9,7 +9,7 @@ window.MovieBoxClient = (() => {
   let host = HOSTS[0];
 
   async function clientToken() {
-    const data = await fetch('/api/movie/client-token').then((r) => r.json());
+    const data = await fetch('/api/movie/client-token', { signal: AbortSignal.timeout(8000) }).then((r) => r.json());
     return data.token;
   }
 
