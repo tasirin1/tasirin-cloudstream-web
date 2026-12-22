@@ -298,6 +298,7 @@ function createAppServer(options = {}) {
         quality: s.quality,
         codec: s.codec,
         url: registerStream(s.url, s.headers),
+        directUrl: s.url,
       })),
     };
   }));

@@ -412,6 +412,8 @@ async function openDetail(item) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
         return;
       }
+      data.sources = data.sources.flatMap((s) => s.directUrl
+        ? [{ ...s, url: s.directUrl }, s] : [s]);
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
