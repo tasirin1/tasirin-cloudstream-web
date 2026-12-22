@@ -318,7 +318,26 @@ function createAppServer(options = {}) {
         signal: AbortSignal.timeout(30000),
       });
     } catch (err) {
-      res.status(502).send(`Gagal mengambil video: ${err.message}`);
+      res.status(502).type('text/plain').send(`Gagal mengambil video: ${err.message}`);
+      return;
+    }
+    if (!upstream.ok && upstream.status !== 206) {
+      // CDN menolak (429/403): coba sekali lagi sesudah jeda singkat.
+      await new Promise((r) => setTimeout(r, 1200));
+      try {
+        upstream = await fetchPublic(entry.url, {
+          headers: {
+            ...entry.headers,
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
+            ...(req.headers.range ? { Range: req.headers.range } : {}),
+          },
+          signal: AbortSignal.timeout(30000),
+        });
+      } catch { /* pakai respons sebelumnya */ }
+    }
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(502).type('text/plain')
+        .send(`CDN menolak video (HTTP ${upstream.status}), coba sumber lain.`);
       return;
     }
     const contentType = upstream.headers.get('content-type') || '';
