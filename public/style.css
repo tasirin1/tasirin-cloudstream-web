@@ -270,3 +270,17 @@ video { border-radius: 14px; background: #000; }
 h3 { margin: .8rem 0 .35rem; font-size: 1rem; }
 .detail-head > div { min-width: 0; flex: 1; }
 .detail-head img { width: 96px; }
+/* Sidebar menu ☰ */
+#sidebar-open { font-size: 1.05rem; padding: .15rem .6rem; }
+.sidebar {
+  position: fixed; top: 0; left: 0; bottom: 0; z-index: 60;
+  width: min(78vw, 300px); background: #111722;
+  border-right: 1px solid #232c3f; padding: 1rem;
+  display: flex; flex-direction: column; gap: .8rem;
+  box-shadow: 8px 0 30px rgba(0,0,0,.5);
+}
+.sidebar h2 { margin: 0; font-size: 1.1rem; }
+.sidebar p { margin: 0; }
+#sidebar-overlay {
+  position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.55);
+}

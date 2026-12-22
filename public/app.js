@@ -413,3 +413,14 @@ $('chat-toggle').addEventListener('click', () => {
 $('chat-close').addEventListener('click', () => {
   document.body.classList.remove('chat-open');
 });
+
+const closeSidebar = () => {
+  $('sidebar').classList.add('hidden');
+  $('sidebar-overlay').classList.add('hidden');
+};
+$('sidebar-open').addEventListener('click', () => {
+  $('sidebar').classList.remove('hidden');
+  $('sidebar-overlay').classList.remove('hidden');
+});
+$('sidebar-close').addEventListener('click', closeSidebar);
+$('sidebar-overlay').addEventListener('click', closeSidebar);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin CloudStream Web</title>
-<link rel="stylesheet" href="/style.css?v=0.7.1">
+<link rel="stylesheet" href="/style.css?v=0.8.0">
 <style>
 .layout,.stage,#browse-view,#detail-view,#catalog-view,.sections,.menu,#movie-grid{min-width:0!important;max-width:100%!important}
 #movie-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:.55rem}
@@ -36,12 +36,17 @@
 
 <main id="app-screen" class="app-screen hidden">
   <header class="topbar">
-    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.7.1</span>
-    <span>Room <b id="room-code"></b></span>
-    <button id="copy-invite" type="button">Salin undangan</button>
-    <span id="members" class="muted"></span>
-    <button id="leave-room" type="button">Keluar</button>
+    <button id="sidebar-open" type="button" aria-label="Buka menu">☰</button>
+    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.8.0</span>
   </header>
+  <div id="sidebar-overlay" class="hidden"></div>
+  <aside id="sidebar" class="sidebar hidden">
+    <div class="row chat-head"><h2>Menu</h2><button id="sidebar-close" type="button" aria-label="Tutup menu">✕</button></div>
+    <p>Room <b id="room-code"></b></p>
+    <p id="members" class="muted"></p>
+    <button id="copy-invite" type="button">🔗 Salin undangan</button>
+    <button id="leave-room" type="button">🚪 Keluar room</button>
+  </aside>
 
   <section class="layout">
     <div class="stage">
@@ -82,7 +87,7 @@
 <button id="chat-toggle" type="button" class="hidden">💬 Chat</button>
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-<script src="/moviebox-client.js?v=0.7.1"></script>
-<script src="/app.js?v=0.7.1"></script>
+<script src="/moviebox-client.js?v=0.8.0"></script>
+<script src="/app.js?v=0.8.0"></script>
 </body>
 </html>
