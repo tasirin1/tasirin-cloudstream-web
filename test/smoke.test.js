@@ -133,7 +133,7 @@ test('selector CSS kritis dan versi konsisten', () => {
   }
   const version = require('../package.json').version;
   const html = fs.readFileSync('public/index.html', 'utf8');
-  assert.ok(html.includes(`v${version}`), 'label versi tak sama');
+  assert.ok(!html.includes(`>v${version}<`), 'label versi tampil');
   assert.ok(html.includes(`v=${version}`), 'query versi tak sama');
 });
 
