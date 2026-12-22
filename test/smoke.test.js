@@ -30,7 +30,7 @@ test('fetchCatalog: repo.json -> pluginLists -> plugins', async () => {
     ok: true,
     status: 200,
     headers: { get: () => null },
-    text: async () => JSON.stringify(pages[url]),
+    body: new Response(JSON.stringify(pages[url])).body,
   });
   const catalog = await fetchCatalog(['https://x.example/repo.json'], fetchFn);
   assert.equal(catalog.repos[0].name, 'Repo X');
@@ -135,4 +135,15 @@ test('selector CSS kritis dan versi konsisten', () => {
   const html = fs.readFileSync('public/index.html', 'utf8');
   assert.ok(html.includes(`v${version}`), 'label versi tak sama');
   assert.ok(html.includes(`v=${version}`), 'query versi tak sama');
+});
+
+
+test('fetchCatalog menolak redirect ke host privat', async () => {
+  const fetchFn = async () => ({
+    ok: false, status: 302,
+    headers: { get: (h) => (h === 'location' ? 'http://127.0.0.1/admin' : null) },
+  });
+  const catalog = await fetchCatalog(['https://x.example/repo.json'], fetchFn);
+  assert.equal(catalog.plugins.length, 0);
+  assert.match(catalog.errors[0].error, /host tidak diizinkan/);
 });
