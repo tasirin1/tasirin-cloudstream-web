@@ -208,3 +208,7 @@ input { padding: .3rem .65rem; font-size: .85rem; }
 .movie-card h3 { font-size: .82rem; }
 .movie-card p { font-size: .72rem; }
 .movie-card .meta { padding: .35rem .45rem .5rem; }
+#movie-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: .55rem; }
+@media (min-width: 900px) {
+  #movie-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)) !important; }
+}
