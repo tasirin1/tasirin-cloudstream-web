@@ -18,4 +18,5 @@ jobs:
       - run: |
           docker run -d --name csweb -p 18099:8080 tasirin-cloudstream-web
           for i in $(seq 1 15); do curl -fs http://127.0.0.1:18099/healthz && break; sleep 2; done
-          curl -fs http://127.0.0.1:18099/healthz
+          curl -fs http://127.0.0.1:18099/healthz || { docker logs csweb; exit 1; }
+          curl -fs http://127.0.0.1:18099/ | grep -q 'Tasirin Streaming'

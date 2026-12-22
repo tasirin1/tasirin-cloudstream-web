@@ -147,3 +147,11 @@ test('fetchCatalog menolak redirect ke host privat', async () => {
   assert.equal(catalog.plugins.length, 0);
   assert.match(catalog.errors[0].error, /host tidak diizinkan/);
 });
+
+test('sumber manual dan cooldown 429 terkunci', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.ok(!app.includes('attempt(index + 1)'), 'fallback otomatis kembali');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.ok(server.includes('cdnCooldownUntil'), 'cooldown hilang');
+});

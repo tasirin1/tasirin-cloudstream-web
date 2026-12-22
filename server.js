@@ -323,17 +323,15 @@ function createAppServer(options = {}) {
           'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
           ...(req.headers.range ? { Range: req.headers.range } : {}),
         },
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(120000),
       });
     } catch (err) {
       res.status(502).type('text/plain').send(`Gagal mengambil video: ${err.message}`);
       return;
     }
     if (upstream.status === 429) {
-      // 429 = batas CDN: jangan coba lagi, itu memperpanjang batasnya.
-      // Istirahatkan proksi 10 menit supaya batasnya reda.
       cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
-    } else if (!upstream.ok && upstream.status !== 206) {
+    } else if (upstream.status >= 500) {
       // Penolakan lain: coba sekali lagi sesudah jeda singkat.
       await new Promise((r) => setTimeout(r, 1200));
       try {
@@ -343,11 +341,13 @@ function createAppServer(options = {}) {
             'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
             ...(req.headers.range ? { Range: req.headers.range } : {}),
           },
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(120000),
         });
       } catch { /* pakai respons sebelumnya */ }
     }
+    if (upstream.status === 429) cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
     if (!upstream.ok && upstream.status !== 206) {
+      if (upstream.body) upstream.body.cancel().catch(() => {});
       res.status(502).type('text/plain')
         .send(`CDN menolak video (HTTP ${upstream.status}), coba sumber lain.`);
       return;
@@ -356,7 +356,9 @@ function createAppServer(options = {}) {
     const isPlaylist = /mpegurl/i.test(contentType) || /\.m3u8($|\?)/i.test(entry.url);
     res.status(upstream.status);
     if (isPlaylist && upstream.ok) {
-      const text = await upstream.text();
+      let text;
+      try { text = (await upstream.text()).slice(0, 2 * 1024 * 1024); }
+      catch { res.status(502).type('text/plain').send('Playlist rusak.'); return; }
       const rewritten = text.split('\n').map((line) => {
         const trimmed = line.trim();
         if (!trimmed) return line;
@@ -364,13 +366,14 @@ function createAppServer(options = {}) {
           return line.replace(/URI="([^"]+)"/g, (m, uri) =>
             `URI="${registerStream(new URL(uri, entry.url).href, entry.headers)}"`);
         }
-        return registerStream(new URL(trimmed, entry.url).href, entry.headers);
+        try { return registerStream(new URL(trimmed, entry.url).href, entry.headers); } catch { return line; }
       }).join('\n');
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
       res.send(rewritten);
       return;
     }
-    for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+    res.setHeader('Content-Type', /^(video|audio)\//.test(contentType) ? contentType : 'video/mp4');
+    for (const header of ['content-length', 'content-range', 'accept-ranges']) {
       const value = upstream.headers.get(header);
       if (value) res.setHeader(header, value);
     }

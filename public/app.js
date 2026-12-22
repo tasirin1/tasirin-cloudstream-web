@@ -34,7 +34,7 @@ function holdRemote(ms) {
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('room-input').value = params.get('room').toUpperCase();
 else { try { $('room-input').value = localStorage.getItem('csweb-room') || ''; } catch { /* abaikan */ } }
-$('name-input').value = localStorage.getItem('csweb-name') || '';
+try { $('name-input').value = localStorage.getItem('csweb-name') || ''; } catch { /* abaikan */ }
 
 function randomRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -413,7 +413,7 @@ async function openDetail(item) {
         return;
       }
       data.sources = data.sources.flatMap((s) => s.directUrl
-        ? [{ ...s, url: s.directUrl }, s] : [s]);
+        ? [{ ...s, url: s.directUrl, via: 'langsung' }, { ...s, via: 'proksi' }] : [s]);
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
@@ -426,6 +426,7 @@ async function openDetail(item) {
           return;
         }
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
+        holdRemote(8000);
         currentUrl = null;
         loadVideo(url);
         player.play().catch(() => {});
@@ -440,6 +441,7 @@ async function openDetail(item) {
           $('now-playing').textContent =
             'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
           document.body.classList.remove('playing');
+          amHost = false; currentTitle = '';
         };
         const onReady = () => {
           cleanup();
@@ -451,7 +453,6 @@ async function openDetail(item) {
               label: source.label, quality: source.quality },
           });
           syncUrl();
-          setTimeout(syncUrl, 1200);
         };
         const cleanup = () => {
           player.removeEventListener('error', onError);
@@ -467,7 +468,7 @@ async function openDetail(item) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}` +
-          `${/h265|hevc/i.test(source.codec || '') ? ' (h265)' : ''}${source.origin === 'server' ? ' [server]' : ''}`;
+          `${/h265|hevc/i.test(source.codec || '') ? ' (h265)' : ''}${source.via ? ' [' + source.via + ']' : ''}${source.origin === 'server' ? ' [server]' : ''}`;
         btn.addEventListener('click', () => attempt(index));
         list.appendChild(btn);
       });
