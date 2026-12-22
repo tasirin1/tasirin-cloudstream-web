@@ -110,3 +110,15 @@ test('moviebox: client token dan pemetaan item', () => {
   assert.equal(mb._test.toItem({ subjectId: '1', title: 'Film India', countryName: 'India' }), null);
   assert.equal(mb.SECTIONS.length, 20);
 });
+
+test('id yang dirujuk app.js ada di index.html', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  const js = fs.readFileSync('public/app.js', 'utf8');
+  const ids = [...js.matchAll(/\$\('([a-z-]+)'\)/g)].map((m) => m[1]);
+  for (const id of new Set(ids)) {
+    assert.ok(html.includes(`id="${id}"`), `id hilang: ${id}`);
+  }
+  new Function(js.replace(/'use strict';/, ''));
+  new Function(fs.readFileSync('public/moviebox-client.js', 'utf8'));
+});
