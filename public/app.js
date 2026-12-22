@@ -50,6 +50,7 @@ function joinRoom() {
     return;
   }
   $('login-error').textContent = '';
+  sessionStorage.removeItem('csweb-no-auto');
   localStorage.setItem('csweb-name', myName);
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -91,7 +92,10 @@ function joinRoom() {
   });
 }
 
-$('leave-room').addEventListener('click', () => location.reload());
+$('leave-room').addEventListener('click', () => {
+  sessionStorage.setItem('csweb-no-auto', '1');
+  location.href = location.pathname;
+});
 $('copy-invite').addEventListener('click', async () => {
   const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(roomCode)}`;
   try {
@@ -499,7 +503,8 @@ setInterval(() => {
 }, 5000);
 
 // Refresh/deploy ulang: masuk lagi otomatis bila nama dan kode room tersimpan.
-if ($('name-input').value.trim() && $('room-input').value.trim().length >= 4) {
+if (!sessionStorage.getItem('csweb-no-auto') &&
+    $('name-input').value.trim() && $('room-input').value.trim().length >= 4) {
   joinRoom();
 }
 
