@@ -205,3 +205,6 @@ input { padding: .3rem .65rem; font-size: .85rem; }
 }
 .topbar strong { margin-right: auto; }
 #browse-title { margin: .6rem 0 .4rem; font-size: 1.1rem; }
+.movie-card h3 { font-size: .82rem; }
+.movie-card p { font-size: .72rem; }
+.movie-card .meta { padding: .35rem .45rem .5rem; }
