@@ -226,3 +226,5 @@ body.chat-open .chat-panel { display: block; }
   padding: .5rem 1rem;
 }
 .chat-log { max-height: 38vh; overflow-y: auto; }
+.chat-panel { width: min(88vw, 340px); max-height: 42vh; background: rgba(17,23,34,.94); }
+.chat-log { max-height: 24vh; }
