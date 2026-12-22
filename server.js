@@ -6,6 +6,8 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
 const moviebox = require('./moviebox');
+const { ProxyAgent } = require('undici');
+const warpDispatcher = process.env.WARP_PROXY ? new ProxyAgent(process.env.WARP_PROXY) : undefined;
 
 const DEFAULT_REPOS = [
   'https://raw.githubusercontent.com/tasirin1/moviebox-tasirin/main/repo.json',
@@ -267,7 +269,7 @@ function createAppServer(options = {}) {
       if (!/^https?:$/.test(target.protocol) || isPrivateHost(target.hostname)) {
         throw new Error('host tidak diizinkan');
       }
-      const res = await fetch(current, { ...options, redirect: 'manual' });
+      const res = await fetch(current, { ...options, redirect: 'manual', ...(warpDispatcher ? { dispatcher: warpDispatcher } : {}) });
       if (![301, 302, 303, 307, 308].includes(res.status)) return res;
       const location = res.headers.get('location');
       if (!location) return res;
