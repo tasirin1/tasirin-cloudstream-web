@@ -12,6 +12,8 @@ let roomCode = '';
 let hls = null;
 let applyingRemote = false;
 let currentUrl = '';
+let currentTitle = '';
+let amHost = false;
 
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('room-input').value = params.get('room').toUpperCase();
@@ -147,8 +149,9 @@ async function applyState(state) {
   if (!state || !state.url) return;
   lastRemoteState = state;
   // Detak posisi film yang sama: luruskan saja, jangan ambil sumber ulang.
-  if (currentUrl && player.readyState >= 1 &&
-      $('now-playing').textContent.includes(state.title || '___')) {
+  if (currentUrl && player.readyState >= 1 && state.title &&
+      currentTitle === state.title) {
+    applyingRemote = true;
     if (Math.abs((player.currentTime || 0) - state.position) > 2) {
       player.currentTime = state.position;
     }
@@ -156,8 +159,10 @@ async function applyState(state) {
       player.play().then(() => $('sync-play').classList.add('hidden'))
         .catch(() => $('sync-play').classList.remove('hidden'));
     } else if (!state.playing && !player.paused) player.pause();
+    setTimeout(() => { applyingRemote = false; }, 600);
     return;
   }
+  amHost = false;
   applyingRemote = true;
   setTimeout(() => { applyingRemote = false; }, 4000);
   // URL bertanda tangan terikat IP peminta: anggota lain mengambil
@@ -176,6 +181,7 @@ async function applyState(state) {
     } catch { /* pakai URL kiriman apa adanya */ }
   }
   loadVideo(state.url);
+  currentTitle = state.title || '';
   $('now-playing').textContent = state.by
     ? `Diputar ${state.by}: ${state.title || state.url}`
     : `Diputar buat room: ${state.title || state.url}`;
@@ -351,8 +357,9 @@ async function openDetail(item) {
         currentUrl = null;
         loadVideo(url);
         player.play().catch(() => {});
-        $('now-playing').textContent =
-          `Diputar buat room: ${detail.title} ${label} [${source.label}]`;
+        currentTitle = `${detail.title} ${label} [${source.label}]`;
+        amHost = true;
+        $('now-playing').textContent = `Diputar buat room: ${currentTitle}`;
         window.scrollTo({ top: 0, behavior: 'smooth' });
         const onError = () => { cleanup(); attempt(index + 1); };
         const onReady = () => {
@@ -414,7 +421,14 @@ async function openDetail(item) {
 }
 
 $('stop-playing').addEventListener('click', () => {
+  sendSync('pause');
   player.pause();
+  currentUrl = '';
+  currentTitle = '';
+  amHost = false;
+  player.removeAttribute('src');
+  player.load();
+  $('sync-play').classList.add('hidden');
   document.body.classList.remove('playing');
   $('player-box').classList.add('hidden');
   showView('browse');
@@ -452,5 +466,5 @@ $('sync-play').addEventListener('click', () => {
 // Detak sinkron: yang memutar mengirim posisi tiap 5 detik,
 // anggota lain meluruskan bila meleset lebih dari 2 detik.
 setInterval(() => {
-  if (currentUrl && !player.paused && !applyingRemote) sendSync('seek');
+  if (amHost && currentUrl && !player.paused && !applyingRemote) sendSync('seek');
 }, 5000);
