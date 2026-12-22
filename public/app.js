@@ -303,6 +303,7 @@ async function openDetail(item) {
   body.appendChild(sourceBox);
   const loadSources = async (se, ep, label) => {
     sourceBox.innerHTML = '<p class="muted">Mencari sumber putar...</p>';
+    sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
       const data = { sources: await window.MovieBoxClient.sources(
         detail.id, detail.detailPath, se, ep) };
