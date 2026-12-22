@@ -147,7 +147,8 @@ function renderChat(message, history = false) {
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
   if (!history && !message.system && message.name !== myName &&
-      !document.body.classList.contains('chat-open')) {
+      !document.body.classList.contains('chat-open') &&
+      !document.body.classList.contains('playing')) {
     unreadChat += 1;
     $('chat-toggle').textContent = `💬 Chat (${unreadChat})`;
   }

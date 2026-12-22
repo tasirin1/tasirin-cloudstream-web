@@ -331,3 +331,4 @@ body.playing .chat-log { height: 18vh; max-height: 18vh; }
   width: 100vw !important; height: 100vh !important;
   max-width: none !important; max-height: none !important;
 }
+body.playing .chat-log { height: auto; min-height: 2.2rem; }
