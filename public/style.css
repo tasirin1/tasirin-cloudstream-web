@@ -231,3 +231,40 @@ body.chat-open .chat-panel { display: block; }
 .chat-head { justify-content: space-between; }
 .chat-head h2 { margin: .2rem 0; font-size: 1.05rem; }
 #chat-close { padding: .1rem .55rem; font-size: 1rem; line-height: 1.4; }
+
+/* ===== Rapikan tampilan: satu bahasa visual ===== */
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: #0b0f17; color: #e8ecf4;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px; line-height: 1.45;
+}
+.app-screen, .login-screen { max-width: 1100px; margin: 0 auto; padding: .7rem .8rem 5rem; }
+.login-screen { display: grid; place-items: center; min-height: 92vh; }
+.login-card {
+  width: min(94vw, 400px); background: #111722; border: 1px solid #232c3f;
+  border-radius: 18px; padding: 1.2rem; display: grid; gap: .8rem;
+}
+.login-card h1 { margin: 0; font-size: 1.35rem; }
+.login-card label { display: grid; gap: .3rem; font-size: .9rem; color: #c6d0e2; }
+.login-card .row button { flex: 1; }
+.muted { color: #9aa7bd; } .small { font-size: .85rem; }
+.error { color: #ff7b7b; }
+.topbar { border-bottom: 1px solid #1c2536; }
+.topbar strong { font-size: 1.02rem; }
+#search-form { margin: .4rem 0 .2rem; }
+.sections { scrollbar-width: none; }
+.sections::-webkit-scrollbar { display: none; }
+#browse-title { font-size: 1.15rem; }
+.movie-card img { aspect-ratio: 2/3; object-fit: cover; background: #1b2230; }
+.detail-head { display: flex; gap: .9rem; margin: .7rem 0; align-items: flex-start; }
+.detail-head img { width: 110px; border-radius: 12px; flex: none; }
+.detail-head h2 { margin: 0 0 .3rem; font-size: 1.25rem; }
+.detail-head p { margin: .25rem 0; }
+.sources button { background: #17351f; border-color: #2c5c39; }
+.episodes button { min-width: 4.2rem; text-align: center; }
+video { border-radius: 14px; background: #000; }
+#now-playing { margin: .45rem 0; }
+.chat-msg { padding: .18rem 0; word-break: break-word; }
+.chat-msg.system { color: #9aa7bd; font-size: .85rem; text-align: center; }
+h3 { margin: .8rem 0 .35rem; font-size: 1rem; }
