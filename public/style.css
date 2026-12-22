@@ -334,3 +334,13 @@ body.playing .chat-log { height: 18vh; max-height: 18vh; }
 body.playing .chat-log { height: auto; min-height: 2.2rem; }
 input { font-size: 16px; }
 .chat-panel form.row button { min-height: 2.6rem; }
+/* Rapikan area player + chat */
+#player-box .row { flex-wrap: nowrap; gap: .45rem; margin-top: .45rem; }
+#player-box .row button {
+  padding: .28rem .7rem; font-size: .82rem; min-height: 0;
+  border-radius: 999px; white-space: nowrap;
+}
+#now-playing { font-size: .92rem; }
+body.playing .chat-panel { padding: .65rem .8rem; }
+body.playing .chat-log { min-height: 1.6rem; max-height: 16vh; }
+.chat-head h2 { font-size: 1rem; }
