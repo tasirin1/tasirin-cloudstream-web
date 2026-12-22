@@ -284,3 +284,5 @@ h3 { margin: .8rem 0 .35rem; font-size: 1rem; }
 #sidebar-overlay {
   position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.55);
 }
+.sections button { padding: .12rem .5rem; font-size: .76rem; }
+.sections { gap: .3rem; }
