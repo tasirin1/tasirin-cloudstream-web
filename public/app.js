@@ -14,6 +14,11 @@ let applyingRemote = false;
 let currentUrl = '';
 let currentTitle = '';
 let amHost = false;
+let applySeq = 0;
+let browseSeq = 0;
+let detailSeq = 0;
+let sourcesSeq = 0;
+let attemptCleanup = null;
 
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('room-input').value = params.get('room').toUpperCase();
@@ -147,6 +152,7 @@ function loadVideo(url) {
 let lastRemoteState = null;
 async function applyState(state) {
   if (!state || !state.url) return;
+  const seq = ++applySeq;
   lastRemoteState = state;
   // Detak posisi film yang sama: luruskan saja, jangan ambil sumber ulang.
   if (currentUrl && player.readyState >= 1 && state.title &&
@@ -179,6 +185,7 @@ async function applyState(state) {
           position: state.position + (state.playing ? (Date.now() - started) / 1000 : 0) };
       }
     } catch { /* pakai URL kiriman apa adanya */ }
+    if (seq !== applySeq) return;
   }
   loadVideo(state.url);
   currentTitle = state.title || '';
@@ -254,6 +261,7 @@ $('load-more').addEventListener('click', () => {
 });
 
 async function loadBrowse(append) {
+  const seq = ++browseSeq;
   $('browse-title').textContent = browseMode.name;
   $('browse-error').textContent = '';
   if (!append) $('movie-grid').innerHTML = '<p class="muted">Memuat film...</p>';
@@ -262,6 +270,7 @@ async function loadBrowse(append) {
     : `/api/movie/home?section=${encodeURIComponent(browseMode.key)}&page=${browseMode.page}`;
   try {
     const data = await fetch(url).then((r) => r.json());
+    if (seq !== browseSeq) return;
     if (data.error) throw new Error(data.error);
     if (!append) $('movie-grid').innerHTML = '';
     if (!data.items.length && !append) {
@@ -297,6 +306,7 @@ function movieCard(item) {
 }
 
 async function openDetail(item) {
+  const seq = ++detailSeq;
   showView('detail');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   const body = $('detail-body');
@@ -305,6 +315,7 @@ async function openDetail(item) {
   try {
     detail = await fetch(`/api/movie/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
       .then((r) => r.json());
+    if (seq !== detailSeq) return;
     if (detail.error) throw new Error(detail.error);
   } catch (err) {
     body.textContent = `Detail gagal dimuat: ${err.message}`;
@@ -333,11 +344,13 @@ async function openDetail(item) {
   sourceBox.innerHTML = '<p class="muted">Pilih episode di bawah, sumber putarnya muncul di sini.</p>';
   body.appendChild(sourceBox);
   const loadSources = async (se, ep, label) => {
+    const seq = ++sourcesSeq;
     sourceBox.innerHTML = '<p class="muted">Mencari sumber putar...</p>';
     sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
       const data = { sources: await window.MovieBoxClient.sources(
         detail.id, detail.detailPath, se, ep) };
+      if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
       if (!data.sources.length) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
@@ -348,6 +361,7 @@ async function openDetail(item) {
       const list = document.createElement('div');
       list.className = 'sources';
       const attempt = (index) => {
+        if (attemptCleanup) attemptCleanup();
         const source = data.sources[index];
         if (!source) {
           $('now-playing').textContent = 'Semua sumber gagal diputar di browser ini.';
@@ -375,7 +389,9 @@ async function openDetail(item) {
         const cleanup = () => {
           player.removeEventListener('error', onError);
           player.removeEventListener('loadedmetadata', onReady);
+          if (attemptCleanup === cleanup) attemptCleanup = null;
         };
+        attemptCleanup = cleanup;
         player.addEventListener('error', onError);
         player.addEventListener('loadedmetadata', onReady);
       };
