@@ -51,6 +51,7 @@ $('room-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') join
 
 let joining = false;
 let reconnects = 0;
+let joinedOnce = false;
 function joinRoom() {
   if (joining) return;
   joining = true;
@@ -92,9 +93,12 @@ function joinRoom() {
       renderMembers(msg.members);
       $('chat-log').innerHTML = '';
       msg.chat.forEach((m) => renderChat(m, true));
-      applyState(msg.state);
+      if (!joinedOnce) {
+        applyState(msg.state);
+        loadSections();
+      }
+      joinedOnce = true;
       $('chat-toggle').classList.remove('hidden');
-      loadSections();
     } else if (msg.type === 'members') {
       renderMembers(msg.members);
     } else if (msg.type === 'chat') {
