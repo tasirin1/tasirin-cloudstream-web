@@ -197,6 +197,11 @@ function loadVideo(url) {
 let lastRemoteState = null;
 async function applyState(state) {
   if (!state || !state.url) return;
+  if (state.title && state.title === lastRemoteState?.title &&
+      !currentUrl && applySeq > 0) {
+    lastRemoteState = state;
+    return;
+  }
   const seq = ++applySeq;
   lastRemoteState = state;
   // Detak posisi film yang sama: luruskan saja, jangan ambil sumber ulang.
