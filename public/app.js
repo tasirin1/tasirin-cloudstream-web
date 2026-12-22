@@ -60,7 +60,6 @@ function joinRoom() {
       $('chat-log').innerHTML = '';
       msg.chat.forEach(renderChat);
       applyState(msg.state);
-      loadCatalog();
       loadSections();
     } else if (msg.type === 'members') {
       renderMembers(msg.members);
