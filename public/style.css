@@ -195,3 +195,13 @@ input { padding: .42rem .8rem; font-size: .92rem; }
 
 button { padding: .18rem .55rem; font-size: .8rem; }
 input { padding: .3rem .65rem; font-size: .85rem; }
+
+/* Sisa tombol dirapikan sejajar. */
+.hidden { display: none !important; }
+.row { display: flex; gap: .4rem; align-items: center; }
+.row input { flex: 1; min-width: 0; }
+.sections button.active {
+  background: #e50914; border-color: #e50914; color: #fff; font-weight: 700;
+}
+.topbar strong { margin-right: auto; }
+#browse-title { margin: .6rem 0 .4rem; font-size: 1.1rem; }

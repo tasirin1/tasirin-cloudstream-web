@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin CloudStream Web</title>
-<link rel="stylesheet" href="/style.css?v=0.4.2">
+<link rel="stylesheet" href="/style.css?v=0.5.0">
 <style>
 .layout,.stage,#browse-view,#detail-view,#catalog-view,.sections,.menu,#movie-grid{min-width:0!important;max-width:100%!important}
 #movie-grid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:.8rem}
@@ -36,7 +36,7 @@
 
 <main id="app-screen" class="app-screen hidden">
   <header class="topbar">
-    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.4.2</span>
+    <strong>🎬 CloudStream Web</strong> <span class="muted small">v0.5.0</span>
     <span>Room <b id="room-code"></b></span>
     <button id="copy-invite" type="button">Salin undangan</button>
     <span id="members" class="muted"></span>
@@ -47,18 +47,8 @@
     <div class="stage">
       <div id="player-box" class="hidden">
         <video id="player" controls playsinline></video>
-        <form id="url-form" class="row">
-          <input id="url-input" placeholder="Tempel link video HLS (.m3u8) atau MP4, lalu putar buat semua">
-          <button type="submit" class="primary">Putar buat room</button>
-        </form>
         <p id="now-playing" class="muted"></p>
       </div>
-
-      <nav class="menu row">
-        <button id="menu-home" type="button" class="primary">🏠 Beranda</button>
-        <button id="menu-catalog" type="button">🧩 Katalog repository</button>
-        <button id="menu-link" type="button">🔗 Link manual</button>
-      </nav>
 
       <section id="browse-view">
         <form id="search-form" class="row">
@@ -76,13 +66,6 @@
         <button id="detail-back" type="button">← Kembali</button>
         <div id="detail-body"></div>
       </section>
-
-      <section id="catalog-view" class="hidden">
-        <h2>Katalog repository ekstensi</h2>
-        <p class="muted small">Daftar plugin dari repository yang diatur lewat env <code>EXTENSION_REPOS</code>.</p>
-        <div id="catalog" class="catalog"></div>
-        <p id="catalog-error" class="error"></p>
-      </section>
     </div>
 
     <aside class="chat-panel">
@@ -97,7 +80,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-<script src="/moviebox-client.js?v=0.4.2"></script>
-<script src="/app.js?v=0.4.2"></script>
+<script src="/moviebox-client.js?v=0.5.0"></script>
+<script src="/app.js?v=0.5.0"></script>
 </body>
 </html>

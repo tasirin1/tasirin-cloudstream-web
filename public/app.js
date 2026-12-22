@@ -121,15 +121,6 @@ function sendSync(action, extra = {}) {
   ws.send(JSON.stringify({ type: 'sync', action, position: player.currentTime || 0, ...extra }));
 }
 
-$('url-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const url = $('url-input').value.trim();
-  if (!/^https?:\/\//i.test(url)) return;
-  loadVideo(url);
-  player.play().catch(() => {});
-  sendSync('url', { url, title: url });
-  $('now-playing').textContent = `Diputar buat room: ${url}`;
-});
 
 function loadVideo(url) {
   $('player-box').classList.remove('hidden');
@@ -164,7 +155,6 @@ async function applyState(state) {
     } catch { /* pakai URL kiriman apa adanya */ }
   }
   loadVideo(state.url);
-  $('url-input').value = state.url;
   $('now-playing').textContent = state.by
     ? `Diputar ${state.by}: ${state.title || state.url}`
     : `Diputar buat room: ${state.title || state.url}`;
@@ -184,57 +174,6 @@ player.addEventListener('play', () => { if (!applyingRemote && currentUrl) sendS
 player.addEventListener('pause', () => { if (!applyingRemote && currentUrl) sendSync('pause'); });
 player.addEventListener('seeked', () => { if (!applyingRemote && currentUrl) sendSync('seek'); });
 
-async function loadCatalog() {
-  const box = $('catalog');
-  box.textContent = 'Memuat katalog repository...';
-  try {
-    const res = await fetch('/api/catalog');
-    const data = await res.json();
-    box.innerHTML = '';
-    if (!data.plugins.length) {
-      box.textContent = 'Belum ada plugin dari repository yang diatur.';
-    }
-    for (const plugin of data.plugins) {
-      const card = document.createElement('article');
-      card.className = 'plugin';
-      if (plugin.iconUrl) {
-        const img = document.createElement('img');
-        img.src = plugin.iconUrl;
-        img.alt = '';
-        img.loading = 'lazy';
-        card.appendChild(img);
-      }
-      const title = document.createElement('h3');
-      title.textContent = plugin.name + (plugin.version ? ` v${plugin.version}` : '');
-      card.appendChild(title);
-      if (plugin.description) {
-        const desc = document.createElement('p');
-        desc.textContent = plugin.description;
-        card.appendChild(desc);
-      }
-      const repo = document.createElement('p');
-      repo.textContent = plugin.repo;
-      card.appendChild(repo);
-      const tags = document.createElement('div');
-      tags.className = 'tags';
-      for (const tagText of [plugin.language, ...plugin.tvTypes].filter(Boolean)) {
-        const tag = document.createElement('span');
-        tag.className = 'tag';
-        tag.textContent = tagText;
-        tags.appendChild(tag);
-      }
-      card.appendChild(tags);
-      box.appendChild(card);
-    }
-    if (data.errors.length) {
-      $('catalog-error').textContent =
-        'Repository gagal dimuat: ' + data.errors.map((e) => e.url).join(', ');
-    }
-  } catch {
-    box.textContent = '';
-    $('catalog-error').textContent = 'Katalog gagal dimuat.';
-  }
-}
 
 // ---------------------------------------------------------- menu & film
 
@@ -243,18 +182,7 @@ let browseMode = { kind: 'section', key: '', name: 'Trending', page: 1 };
 function showView(name) {
   $('browse-view').classList.toggle('hidden', name !== 'browse');
   $('detail-view').classList.toggle('hidden', name !== 'detail');
-  $('catalog-view').classList.toggle('hidden', name !== 'catalog');
-  $('menu-home').classList.toggle('primary', name !== 'catalog');
-  $('menu-catalog').classList.toggle('primary', name === 'catalog');
 }
-$('menu-home').addEventListener('click', () => showView('browse'));
-$('menu-catalog').addEventListener('click', () => showView('catalog'));
-$('menu-link').addEventListener('click', () => {
-  $('player-box').classList.toggle('hidden');
-  if (!$('player-box').classList.contains('hidden')) {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-});
 $('detail-back').addEventListener('click', () => showView('browse'));
 
 async function loadSections() {
