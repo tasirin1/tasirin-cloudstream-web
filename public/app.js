@@ -1,6 +1,11 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+const safeStorage = {
+  get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* abaikan */ } },
+  remove(k) { try { sessionStorage.removeItem(k); } catch { /* abaikan */ } },
+};
 const loginScreen = $('login-screen');
 const appScreen = $('app-screen');
 const player = $('player');
@@ -57,7 +62,7 @@ function joinRoom() {
     return;
   }
   $('login-error').textContent = '';
-  sessionStorage.removeItem('csweb-no-auto');
+  safeStorage.remove('csweb-no-auto');
   localStorage.setItem('csweb-name', myName);
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -73,6 +78,9 @@ function joinRoom() {
     try { msg = JSON.parse(event.data); } catch { return; }
     if (msg.type === 'error') {
       $('login-error').textContent = msg.error;
+      if (!appScreen.classList.contains('hidden')) {
+        renderChat({ system: true, text: `Gagal menyambung lagi: ${msg.error} Muat ulang halaman ya.` });
+      }
       reconnects = 99;
       socket.close();
     } else if (msg.type === 'joined') {
@@ -97,7 +105,10 @@ function joinRoom() {
   });
   socket.addEventListener('close', () => {
     if (socket !== ws) return;
-    if (!appScreen.classList.contains('hidden') && reconnects < 5) {
+    if (!appScreen.classList.contains('hidden') && reconnects >= 5 && reconnects < 99) {
+      renderChat({ system: true, text: 'Gagal menyambung lagi. Muat ulang halaman ya.' });
+      reconnects = 99;
+    } else if (!appScreen.classList.contains('hidden') && reconnects < 5) {
       reconnects += 1;
       renderChat({ system: true, text: 'Koneksi putus, menyambung lagi otomatis...' });
       joining = false;
@@ -107,7 +118,7 @@ function joinRoom() {
 }
 
 $('leave-room').addEventListener('click', () => {
-  sessionStorage.setItem('csweb-no-auto', '1');
+  safeStorage.set('csweb-no-auto', '1');
   location.href = location.pathname;
 });
 $('copy-invite').addEventListener('click', async () => {
@@ -521,7 +532,7 @@ setInterval(() => {
 }, 5000);
 
 // Refresh/deploy ulang: masuk lagi otomatis bila nama dan kode room tersimpan.
-if (!sessionStorage.getItem('csweb-no-auto') &&
+if (!safeStorage.get('csweb-no-auto') &&
     $('name-input').value.trim() && $('room-input').value.trim().length >= 4) {
   joinRoom();
 }
