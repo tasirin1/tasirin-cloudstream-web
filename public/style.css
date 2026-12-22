@@ -344,3 +344,10 @@ input { font-size: 16px; }
 body.playing .chat-panel { padding: .65rem .8rem; }
 body.playing .chat-log { min-height: 1.6rem; max-height: 16vh; }
 .chat-head h2 { font-size: 1rem; }
+/* Rapikan tombol: sejajar, sama tinggi, tidak meluber. */
+#player-box .row { display: flex; flex-wrap: wrap; gap: .5rem; }
+#player-box .row button { flex: 1 1 auto; text-align: center; }
+#detail-back { margin: .7rem 0 .2rem; border-radius: 999px; padding: .35rem .9rem; font-size: .85rem; min-height: 0; }
+.episodes button, .sources button { border-radius: 999px; padding: .4rem .85rem; font-size: .85rem; min-height: 0; }
+#load-more { border-radius: 999px; }
+button { line-height: 1.2; }
