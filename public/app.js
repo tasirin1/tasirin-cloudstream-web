@@ -117,6 +117,14 @@ function renderChat(message, history = false) {
     name.textContent = message.name + ': ';
     div.append(name, document.createTextNode(message.text));
   }
+  if (!history && !message.system && document.body.classList.contains('playing')) {
+    const fly = document.createElement('div');
+    fly.className = 'danmaku-msg';
+    fly.textContent = `${message.name}: ${message.text}`;
+    fly.style.top = `${8 + Math.random() * 70}%`;
+    $('danmaku').appendChild(fly);
+    setTimeout(() => fly.remove(), 9000);
+  }
   const log = $('chat-log');
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;

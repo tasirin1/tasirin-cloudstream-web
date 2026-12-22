@@ -295,3 +295,13 @@ h3 { margin: .8rem 0 .35rem; font-size: 1rem; }
 body.chat-open #chat-toggle { display: none; }
 /* Audit-1: chat melayang, layout satu kolom di semua lebar. */
 .layout { grid-template-columns: minmax(0, 1fr) !important; }
+/* Chat melayang ala Bilibili (danmaku) */
+.player-wrap { position: relative; }
+#danmaku { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.danmaku-msg {
+  position: absolute; left: 100%; white-space: nowrap;
+  color: #fff; font-weight: 600; font-size: .95rem;
+  text-shadow: 0 1px 3px rgba(0,0,0,.9);
+  animation: danmaku-fly 9s linear forwards;
+}
+@keyframes danmaku-fly { to { transform: translateX(calc(-100vw - 100%)); } }
