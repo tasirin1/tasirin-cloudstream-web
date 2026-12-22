@@ -123,7 +123,7 @@ window.MovieBoxClient = (() => {
           `/api/movie/sources?id=${encodeURIComponent(id)}` +
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
         ).then((r) => r.json());
-        for (const s of data.sources || []) out.push(s);
+        for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
       } catch { /* tetap kosong */ }
     }
     const rank = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);

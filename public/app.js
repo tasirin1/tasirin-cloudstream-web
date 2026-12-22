@@ -420,7 +420,7 @@ async function openDetail(item) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}` +
-          `${/h265|hevc/i.test(source.codec || '') ? ' (h265)' : ''}`;
+          `${/h265|hevc/i.test(source.codec || '') ? ' (h265)' : ''}${source.origin === 'server' ? ' [server]' : ''}`;
         btn.addEventListener('click', () => attempt(index));
         list.appendChild(btn);
       });
