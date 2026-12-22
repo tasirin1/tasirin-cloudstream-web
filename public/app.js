@@ -132,6 +132,7 @@ $('url-form').addEventListener('submit', (e) => {
 });
 
 function loadVideo(url) {
+  $('player-box').classList.remove('hidden');
   if (url === currentUrl) return;
   currentUrl = url;
   if (hls) { hls.destroy(); hls = null; }
@@ -248,6 +249,12 @@ function showView(name) {
 }
 $('menu-home').addEventListener('click', () => showView('browse'));
 $('menu-catalog').addEventListener('click', () => showView('catalog'));
+$('menu-link').addEventListener('click', () => {
+  $('player-box').classList.toggle('hidden');
+  if (!$('player-box').classList.contains('hidden')) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+});
 $('detail-back').addEventListener('click', () => showView('browse'));
 
 async function loadSections() {

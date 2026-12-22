@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin CloudStream Web</title>
-<link rel="stylesheet" href="/style.css?v=0.2.7">
+<link rel="stylesheet" href="/style.css?v=0.3.0">
 </head>
 <body>
 <main id="login-screen" class="login-screen">
@@ -37,16 +37,19 @@
 
   <section class="layout">
     <div class="stage">
-      <video id="player" controls playsinline></video>
-      <form id="url-form" class="row">
-        <input id="url-input" placeholder="Tempel link video HLS (.m3u8) atau MP4, lalu putar buat semua">
-        <button type="submit" class="primary">Putar buat room</button>
-      </form>
-      <p id="now-playing" class="muted"></p>
+      <div id="player-box" class="hidden">
+        <video id="player" controls playsinline></video>
+        <form id="url-form" class="row">
+          <input id="url-input" placeholder="Tempel link video HLS (.m3u8) atau MP4, lalu putar buat semua">
+          <button type="submit" class="primary">Putar buat room</button>
+        </form>
+        <p id="now-playing" class="muted"></p>
+      </div>
 
       <nav class="menu row">
         <button id="menu-home" type="button" class="primary">🏠 Beranda</button>
         <button id="menu-catalog" type="button">🧩 Katalog repository</button>
+        <button id="menu-link" type="button">🔗 Link manual</button>
       </nav>
 
       <section id="browse-view">
@@ -86,7 +89,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-<script src="/moviebox-client.js?v=0.2.7"></script>
-<script src="/app.js?v=0.2.7"></script>
+<script src="/moviebox-client.js?v=0.3.0"></script>
+<script src="/app.js?v=0.3.0"></script>
 </body>
 </html>
