@@ -327,3 +327,7 @@ body.playing .chat-log { height: 18vh; max-height: 18vh; }
 .player-wrap:fullscreen video {
   width: 100vw; height: 100vh; max-height: none; object-fit: contain;
 }
+.player-wrap:fullscreen video {
+  width: 100vw !important; height: 100vh !important;
+  max-width: none !important; max-height: none !important;
+}
