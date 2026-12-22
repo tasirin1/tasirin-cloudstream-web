@@ -136,7 +136,9 @@ function createAppServer(options = {}) {
     );
     next();
   });
-  app.use(express.static(path.join(__dirname, 'public')));
+  app.use(express.static(path.join(__dirname, 'public'), {
+    setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
+  }));
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
 
