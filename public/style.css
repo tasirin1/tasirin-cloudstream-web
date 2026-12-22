@@ -186,3 +186,9 @@ input {
   border: 1px solid #232c3f; border-radius: 16px;
   padding: .8rem; margin-top: 1rem; background: #111722;
 }
+
+/* Tombol lebih kecil dan ringkas. */
+button { padding: .32rem .7rem; font-size: .88rem; }
+input { padding: .42rem .8rem; font-size: .92rem; }
+.menu, .sections, .episodes, .sources { gap: .35rem; }
+.topbar { gap: .35rem; padding: .45rem .1rem; margin-bottom: .5rem; }
