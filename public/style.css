@@ -332,3 +332,5 @@ body.playing .chat-log { height: 18vh; max-height: 18vh; }
   max-width: none !important; max-height: none !important;
 }
 body.playing .chat-log { height: auto; min-height: 2.2rem; }
+input { font-size: 16px; }
+.chat-panel form.row button { min-height: 2.6rem; }
