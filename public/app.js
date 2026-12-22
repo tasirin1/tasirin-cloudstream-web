@@ -357,7 +357,7 @@ async function openDetail(item) {
         const onError = () => { cleanup(); attempt(index + 1); };
         const onReady = () => {
           cleanup();
-          document.body.classList.add('playing', 'chat-open');
+          document.body.classList.add('playing');
           sendSync('url', {
             url,
             title: `${detail.title} ${label} [${source.label}]`,
