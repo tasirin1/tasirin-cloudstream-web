@@ -7,6 +7,7 @@ const player = $('player');
 
 let ws = null;
 let myName = '';
+let unreadChat = 0;
 let roomCode = '';
 let hls = null;
 let applyingRemote = false;
@@ -106,6 +107,11 @@ function renderChat(message) {
   const log = $('chat-log');
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
+  if (!message.system && message.name !== myName &&
+      !document.body.classList.contains('chat-open')) {
+    unreadChat += 1;
+    $('chat-toggle').textContent = `💬 Chat (${unreadChat})`;
+  }
 }
 
 $('chat-form').addEventListener('submit', (e) => {
@@ -398,4 +404,8 @@ $('stop-playing').addEventListener('click', () => {
 });
 $('chat-toggle').addEventListener('click', () => {
   document.body.classList.toggle('chat-open');
+  if (document.body.classList.contains('chat-open')) {
+    unreadChat = 0;
+    $('chat-toggle').textContent = '💬 Chat';
+  }
 });
