@@ -13,6 +13,7 @@ const DEFAULT_REPOS = [
 const CATALOG_TTL_MS = 10 * 60 * 1000;
 const MAX_CHAT_HISTORY = 100;
 const MAX_MEMBERS_PER_ROOM = 50;
+const MAX_ROOMS = 500;
 
 function parseRepos(raw) {
   if (!raw || !String(raw).trim()) return [...DEFAULT_REPOS];
@@ -356,6 +357,9 @@ function createAppServer(options = {}) {
   wss.on('connection', (ws) => {
     let joined = null;
     let lastChatAt = 0;
+    let lastSyncAt = 0;
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
 
     ws.on('message', (raw) => {
       let msg;
@@ -371,6 +375,10 @@ function createAppServer(options = {}) {
         const code = cleanRoomCode(msg.room);
         if (!name || code.length < 4) {
           ws.send(JSON.stringify({ type: 'error', error: 'Nama dan kode room (min. 4 karakter) wajib diisi.' }));
+          return;
+        }
+        if (!rooms.has(code) && rooms.size >= MAX_ROOMS) {
+          ws.send(JSON.stringify({ type: 'error', error: 'Server penuh, coba lagi nanti.' }));
           return;
         }
         const room = getRoom(code);
@@ -418,8 +426,10 @@ function createAppServer(options = {}) {
 
       if (msg.type === 'sync') {
         const now = Date.now();
+        if (msg.action !== 'url' && now - lastSyncAt < 200) return;
+        lastSyncAt = now;
         const state = room.state;
-        const position = Number.isFinite(msg.position) ? Math.max(0, msg.position) : currentPosition(state, now);
+        const position = Number.isFinite(msg.position) ? Math.min(24 * 3600, Math.max(0, msg.position)) : currentPosition(state, now);
         if (msg.action === 'url') {
           if (!isHttpUrl(msg.url)) return;
           state.url = String(msg.url);
@@ -467,6 +477,16 @@ function createAppServer(options = {}) {
       joined = null;
     });
   });
+
+  const heartbeat = setInterval(() => {
+    for (const client of wss.clients) {
+      if (!client.isAlive) { client.terminate(); continue; }
+      client.isAlive = false;
+      client.ping();
+    }
+  }, 30000);
+  heartbeat.unref();
+  wss.on('close', () => clearInterval(heartbeat));
 
   return { app, server, wss, rooms };
 }
