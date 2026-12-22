@@ -299,6 +299,8 @@ async function openDetail(item) {
   body.appendChild(head);
 
   const sourceBox = document.createElement('div');
+  sourceBox.innerHTML = '<p class="muted">Pilih episode di bawah, sumber putarnya muncul di sini.</p>';
+  body.appendChild(sourceBox);
   const loadSources = async (se, ep, label) => {
     sourceBox.innerHTML = '<p class="muted">Mencari sumber putar...</p>';
     try {
@@ -310,7 +312,7 @@ async function openDetail(item) {
         return;
       }
       const heading = document.createElement('h3');
-      heading.textContent = `Sumber putar ${label} (dub Indonesia paling atas)`;
+      heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
       list.className = 'sources';
       const attempt = (index) => {
@@ -382,5 +384,4 @@ async function openDetail(item) {
     btn.addEventListener('click', () => loadSources(0, 0, ''));
     body.appendChild(btn);
   }
-  body.appendChild(sourceBox);
 }
