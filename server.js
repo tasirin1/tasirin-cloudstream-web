@@ -264,7 +264,15 @@ function createAppServer(options = {}) {
     throw new Error('terlalu banyak redirect');
   }
 
+  const sourceHits = new Map();
   app.get('/api/movie/sources', movieRoute(async (req) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const hits = (sourceHits.get(ip) || []).filter((at) => now - at < 60000);
+    if (hits.length >= 60) throw new Error('terlalu sering, tunggu sebentar');
+    hits.push(now);
+    sourceHits.set(ip, hits);
+    if (sourceHits.size > 5000) sourceHits.clear();
     const id = cleanText(req.query.id, 40);
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
@@ -277,7 +285,6 @@ function createAppServer(options = {}) {
         quality: s.quality,
         codec: s.codec,
         url: registerStream(s.url, s.headers),
-        directUrl: s.url,
       })),
     };
   }));
