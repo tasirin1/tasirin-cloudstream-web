@@ -355,3 +355,5 @@ button { line-height: 1.2; }
 video { height: auto !important; aspect-ratio: 16 / 9; }
 
 video { max-height: none !important; }
+
+@media (max-height: 500px) { video { max-height: 92vh !important; } }

@@ -49,6 +49,7 @@ $('create-room').addEventListener('click', () => {
 });
 $('join-room').addEventListener('click', joinRoom);
 $('room-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
+$('name-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
 
 let joining = false;
 let reconnects = 0;
@@ -235,7 +236,7 @@ async function applyState(state) {
       const match = own.find((x) => x.label === state.meta.label &&
         x.quality === state.meta.quality) || own[0];
       if (match) {
-        state = { ...state, url: match.url,
+        state = { ...state, url: match.directUrl || match.url,
           position: state.position + (state.playing ? (Date.now() - started) / 1000 : 0) };
       }
     } catch { /* pakai URL kiriman apa adanya */ }
@@ -464,6 +465,7 @@ async function openDetail(item) {
         };
         attemptCleanup = cleanup;
         player.addEventListener('error', onError);
+        if (player.readyState >= 1 && player.currentSrc) setTimeout(onReady, 300);
         player.addEventListener('loadedmetadata', onReady);
       };
       data.sources.forEach((source, index) => {
@@ -509,8 +511,9 @@ async function openDetail(item) {
 }
 
 $('stop-playing').addEventListener('click', () => {
+  applySeq++;
   if (attemptCleanup) attemptCleanup();
-  sendSync('pause');
+  if (amHost) sendSync('pause');
   player.pause();
   currentUrl = '';
   currentTitle = '';

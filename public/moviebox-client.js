@@ -76,7 +76,7 @@ window.MovieBoxClient = (() => {
   }
 
   function playable(url) {
-    if (!/^https?:\/\//.test(url || '')) return false;
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
     const u = url.toLowerCase();
     return !u.includes('placeholder') && !u.includes('anti_piracy') &&
       !u.includes('antipiracy') && !u.includes('/ad/') &&
