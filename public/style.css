@@ -286,3 +286,10 @@ h3 { margin: .8rem 0 .35rem; font-size: 1rem; }
 }
 .sections button { padding: .12rem .5rem; font-size: .76rem; }
 .sections { gap: .3rem; }
+/* Chat mengembang nempel di bawah layar. */
+.chat-panel {
+  left: .6rem; right: .6rem; bottom: .6rem; width: auto;
+  max-height: 40vh;
+}
+.chat-log { max-height: 22vh; }
+body.chat-open #chat-toggle { display: none; }
