@@ -145,6 +145,7 @@ function loadVideo(url) {
 async function applyState(state) {
   if (!state || !state.url) return;
   applyingRemote = true;
+  setTimeout(() => { applyingRemote = false; }, 4000);
   // URL bertanda tangan terikat IP peminta: anggota lain mengambil
   // sumbernya sendiri dengan label/kualitas yang sama.
   if (state.meta && state.meta.detailPath && window.MovieBoxClient) {
@@ -168,8 +169,11 @@ async function applyState(state) {
     if (Math.abs((player.currentTime || 0) - state.position) > 2) {
       player.currentTime = state.position;
     }
-    if (state.playing) player.play().catch(() => {});
-    else player.pause();
+    document.body.classList.add('playing');
+    if (state.playing) {
+      player.play().then(() => $('sync-play').classList.add('hidden'))
+        .catch(() => $('sync-play').classList.remove('hidden'));
+    } else player.pause();
     setTimeout(() => { applyingRemote = false; }, 300);
   };
   if (player.readyState >= 1) seekTo();
@@ -424,3 +428,12 @@ $('sidebar-open').addEventListener('click', () => {
 });
 $('sidebar-close').addEventListener('click', closeSidebar);
 $('sidebar-overlay').addEventListener('click', closeSidebar);
+
+$('sync-play').addEventListener('click', () => {
+  player.play().then(() => $('sync-play').classList.add('hidden')).catch(() => {});
+});
+// Detak sinkron: yang memutar mengirim posisi tiap 5 detik,
+// anggota lain meluruskan bila meleset lebih dari 2 detik.
+setInterval(() => {
+  if (currentUrl && !player.paused && !applyingRemote) sendSync('seek');
+}, 5000);
