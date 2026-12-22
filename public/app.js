@@ -218,6 +218,7 @@ async function applyState(state) {
     return;
   }
   amHost = false;
+  if (attemptCleanup) attemptCleanup();
   holdRemote(15000);
   // URL bertanda tangan terikat IP peminta: anggota lain mengambil
   // sumbernya sendiri dengan label/kualitas yang sama.
@@ -443,7 +444,8 @@ async function openDetail(item) {
         };
         attemptCleanup = cleanup;
         player.addEventListener('error', onError);
-        player.addEventListener('loadedmetadata', onReady);
+        if (player.readyState >= 1) onReady();
+        else player.addEventListener('loadedmetadata', onReady);
       };
       data.sources.forEach((source, index) => {
         const btn = document.createElement('button');
@@ -488,6 +490,7 @@ async function openDetail(item) {
 }
 
 $('stop-playing').addEventListener('click', () => {
+  if (attemptCleanup) attemptCleanup();
   sendSync('pause');
   player.pause();
   currentUrl = '';
