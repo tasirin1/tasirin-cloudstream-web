@@ -277,6 +277,7 @@ function createAppServer(options = {}) {
   }
 
   const sourceHits = new Map();
+  let cdnCooldownUntil = 0;
   app.get('/api/movie/sources', movieRoute(async (req) => {
     const ip = req.ip || 'unknown';
     const now = Date.now();
@@ -309,6 +310,11 @@ function createAppServer(options = {}) {
       res.status(404).send('Sumber kedaluwarsa, pilih lagi dari daftar sumber.');
       return;
     }
+    if (Date.now() < cdnCooldownUntil) {
+      res.status(503).type('text/plain')
+        .send('CDN lagi membatasi server, tunggu dulu baru coba lagi.');
+      return;
+    }
     let upstream;
     try {
       upstream = await fetchPublic(entry.url, {
@@ -323,8 +329,12 @@ function createAppServer(options = {}) {
       res.status(502).type('text/plain').send(`Gagal mengambil video: ${err.message}`);
       return;
     }
-    if (!upstream.ok && upstream.status !== 206) {
-      // CDN menolak (429/403): coba sekali lagi sesudah jeda singkat.
+    if (upstream.status === 429) {
+      // 429 = batas CDN: jangan coba lagi, itu memperpanjang batasnya.
+      // Istirahatkan proksi 10 menit supaya batasnya reda.
+      cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
+    } else if (!upstream.ok && upstream.status !== 206) {
+      // Penolakan lain: coba sekali lagi sesudah jeda singkat.
       await new Promise((r) => setTimeout(r, 1200));
       try {
         upstream = await fetchPublic(entry.url, {
