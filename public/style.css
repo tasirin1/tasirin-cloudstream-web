@@ -357,3 +357,13 @@ video { height: auto !important; aspect-ratio: 16 / 9; }
 video { max-height: none !important; }
 
 @media (max-height: 500px) { video { max-height: 92vh !important; } }
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:.6rem;padding:.55rem .7rem;margin:0;background:rgba(15,18,32,.96);backdrop-filter:blur(10px);border:0;border-bottom:1px solid #232a44;border-radius:0}
+.topbar strong{font-size:1.05rem;letter-spacing:.1px}
+#sidebar-open{width:40px;height:40px;min-height:40px;padding:0;border-radius:12px;background:#1a2038;border:1px solid #2b3358;font-size:1.05rem}
+#search-form{display:flex;gap:.5rem;margin:.7rem 0 .45rem}
+#search-input{flex:1;min-width:0;height:44px;padding:0 .9rem;border-radius:999px;background:#171d33;border:1px solid #2b3358;color:#fff;font-size:.95rem}
+#search-form button{height:44px;min-height:44px;padding:0 1.05rem;border-radius:999px;background:#e50914;border:0;font-weight:700}
+.sections{gap:.4rem;padding:.25rem 0 .55rem;scrollbar-width:none}
+.sections button{min-height:34px;padding:.35rem .8rem;border-radius:999px;background:#171d33;border:1px solid #2b3358;font-size:.85rem}
+.sections button.active{background:#e50914;border-color:#e50914;color:#fff}
+#browse-title{font-size:1.25rem;margin:.35rem 0 .6rem}
