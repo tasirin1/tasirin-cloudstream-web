@@ -443,7 +443,7 @@ function createAppServer(options = {}) {
 
       if (msg.type === 'sync') {
         const now = Date.now();
-        if (msg.action !== 'url' && now - lastSyncAt < 200) return;
+        if (now - lastSyncAt < (msg.action === 'url' ? 1000 : 200)) return;
         lastSyncAt = now;
         const state = room.state;
         const position = Number.isFinite(msg.position) ? Math.min(24 * 3600, Math.max(0, msg.position)) : currentPosition(state, now);
@@ -453,9 +453,9 @@ function createAppServer(options = {}) {
           state.title = cleanText(msg.title, 200);
           state.meta = msg.meta && typeof msg.meta === 'object' ? {
             id: cleanText(msg.meta.id, 40),
-            detailPath: cleanText(msg.meta.detailPath, 200),
-            se: Math.max(0, parseInt(msg.meta.se, 10) || 0),
-            ep: Math.max(0, parseInt(msg.meta.ep, 10) || 0),
+            detailPath: cleanText(msg.meta.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, ''),
+            se: Math.min(100, Math.max(0, parseInt(msg.meta.se, 10) || 0)),
+            ep: Math.min(2000, Math.max(0, parseInt(msg.meta.ep, 10) || 0)),
             label: cleanText(msg.meta.label, 60),
             quality: Math.max(0, parseInt(msg.meta.quality, 10) || 0),
           } : null;
