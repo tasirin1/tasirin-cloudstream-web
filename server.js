@@ -372,6 +372,8 @@ function createAppServer(options = {}) {
   }
 
   wss.on('connection', (ws) => {
+    if (wss.clients.size > 1000) { ws.close(); return; }
+    ws.on('error', () => {});
     let joined = null;
     let lastChatAt = 0;
     let lastSyncAt = 0;
@@ -403,7 +405,7 @@ function createAppServer(options = {}) {
           ws.send(JSON.stringify({ type: 'error', error: 'Room penuh.' }));
           return;
         }
-        const id = Math.random().toString(36).slice(2, 10);
+        const id = crypto.randomBytes(9).toString('base64url');
         joined = { room, id, name };
         room.members.set(id, { ws, name });
         ws.send(
