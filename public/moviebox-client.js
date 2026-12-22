@@ -66,7 +66,7 @@ window.MovieBoxClient = (() => {
     const q =
       `subjectId=${id}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
       '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
-    for (const signType of [0, 1]) {
+    for (const signType of [0, 1, 0, 1]) {
       const data = await request(
         `/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`).catch(() => null);
       const streams = (data && data.streams) || [];
@@ -115,6 +115,16 @@ window.MovieBoxClient = (() => {
           out.push({ url: stream.url, quality, label: dub.label, codec: stream.codecName || '' });
         }
       }
+    }
+    if (!out.length) {
+      // Cadangan: sumber dari server, diputar langsung oleh browser.
+      try {
+        const data = await fetch(
+          `/api/movie/sources?id=${encodeURIComponent(id)}` +
+          `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
+        ).then((r) => r.json());
+        for (const s of data.sources || []) out.push(s);
+      } catch { /* tetap kosong */ }
     }
     const rank = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);
     const h264 = (s) => (/h264|avc/i.test(s.codec) ? 0 : 1);
