@@ -4,6 +4,7 @@ const http = require('http');
 const path = require('path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
+const crypto = require('crypto');
 const moviebox = require('./moviebox');
 
 const DEFAULT_REPOS = [
@@ -202,7 +203,7 @@ function createAppServer(options = {}) {
   // room memutar alamat yang sama.
   const streamRegistry = new Map();
   function registerStream(url, headers) {
-    const id = Math.random().toString(36).slice(2, 12);
+    const id = crypto.randomBytes(12).toString('base64url');
     streamRegistry.set(id, { url, headers: headers || {}, expires: Date.now() + 6 * 3600 * 1000 });
     if (streamRegistry.size > 2000) {
       for (const [key, value] of streamRegistry) {
@@ -212,9 +213,28 @@ function createAppServer(options = {}) {
     return `/api/stream/${id}`;
   }
   function isPrivateHost(hostname) {
-    return hostname === 'localhost' || hostname.endsWith('.local') ||
-      /^(127\.|10\.|192\.168\.|169\.254\.|::1)/.test(hostname) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(hostname);
+    const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '');
+    return host === 'localhost' || host.endsWith('.local') || host === '::1' ||
+      host.startsWith('fe80:') || host.startsWith('::ffff:') ||
+      /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+      /^\d+$/.test(host);
+  }
+  async function fetchPublic(url, options) {
+    let current = url;
+    for (let hop = 0; hop < 5; hop++) {
+      const target = new URL(current);
+      if (!/^https?:$/.test(target.protocol) || isPrivateHost(target.hostname)) {
+        throw new Error('host tidak diizinkan');
+      }
+      const res = await fetch(current, { ...options, redirect: 'manual' });
+      if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+      const location = res.headers.get('location');
+      if (!location) return res;
+      current = new URL(location, current).href;
+    }
+    throw new Error('terlalu banyak redirect');
   }
 
   app.get('/api/movie/sources', movieRoute(async (req) => {
@@ -243,15 +263,12 @@ function createAppServer(options = {}) {
     }
     let upstream;
     try {
-      const target = new URL(entry.url);
-      if (isPrivateHost(target.hostname)) throw new Error('host tidak diizinkan');
-      upstream = await fetch(entry.url, {
+      upstream = await fetchPublic(entry.url, {
         headers: {
           ...entry.headers,
           'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
           ...(req.headers.range ? { Range: req.headers.range } : {}),
         },
-        redirect: 'follow',
         signal: AbortSignal.timeout(30000),
       });
     } catch (err) {
