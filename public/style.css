@@ -192,3 +192,6 @@ button { padding: .32rem .7rem; font-size: .88rem; }
 input { padding: .42rem .8rem; font-size: .92rem; }
 .menu, .sections, .episodes, .sources { gap: .35rem; }
 .topbar { gap: .35rem; padding: .45rem .1rem; margin-bottom: .5rem; }
+
+button { padding: .18rem .55rem; font-size: .8rem; }
+input { padding: .3rem .65rem; font-size: .85rem; }
