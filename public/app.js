@@ -431,7 +431,7 @@ async function openDetail(item) {
         amHost = true;
         $('now-playing').textContent = `Diputar buat room: ${currentTitle}`;
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        const onError = () => { cleanup(); attempt(index + 1); };
+        const onError = () => { cleanup(); setTimeout(() => attempt(index + 1), 900); };
         const onReady = () => {
           cleanup();
           document.body.classList.add('playing');

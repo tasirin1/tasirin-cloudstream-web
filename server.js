@@ -290,7 +290,8 @@ function createAppServer(options = {}) {
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
     const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));
     if (!id || !detailPath) throw new Error('id/detailPath kosong');
-    const sources = await moviebox.sources(id, detailPath, se, ep);
+    const sources = await cached(`sources:${id}:${se}:${ep}`, 5 * 60 * 1000,
+      () => moviebox.sources(id, detailPath, se, ep));
     return {
       sources: sources.map((s) => ({
         label: s.label,
