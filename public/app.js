@@ -39,6 +39,7 @@ $('join-room').addEventListener('click', joinRoom);
 $('room-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
 
 let joining = false;
+let reconnects = 0;
 function joinRoom() {
   if (joining) return;
   joining = true;
@@ -54,17 +55,22 @@ function joinRoom() {
   localStorage.setItem('csweb-name', myName);
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/ws`);
-  ws.addEventListener('open', () => {
-    ws.send(JSON.stringify({ type: 'join', name: myName, room: roomCode }));
+  if (ws) { try { ws.close(); } catch { /* abaikan */ } }
+  const socket = new WebSocket(`${proto}//${location.host}/ws`);
+  ws = socket;
+  socket.addEventListener('open', () => {
+    socket.send(JSON.stringify({ type: 'join', name: myName, room: roomCode }));
   });
-  ws.addEventListener('message', (event) => {
+  socket.addEventListener('message', (event) => {
+    if (socket !== ws) return;
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
     if (msg.type === 'error') {
       $('login-error').textContent = msg.error;
-      ws.close();
+      reconnects = 99;
+      socket.close();
     } else if (msg.type === 'joined') {
+      reconnects = 0;
       loginScreen.classList.add('hidden');
       appScreen.classList.remove('hidden');
       $('room-code').textContent = msg.room;
@@ -83,11 +89,13 @@ function joinRoom() {
       applyState(msg.state);
     }
   });
-  ws.addEventListener('close', () => {
-    if (!appScreen.classList.contains('hidden')) {
+  socket.addEventListener('close', () => {
+    if (socket !== ws) return;
+    if (!appScreen.classList.contains('hidden') && reconnects < 5) {
+      reconnects += 1;
       renderChat({ system: true, text: 'Koneksi putus, menyambung lagi otomatis...' });
       joining = false;
-      setTimeout(joinRoom, 2000);
+      setTimeout(joinRoom, 2000 * reconnects);
     }
   });
 }
