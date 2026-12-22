@@ -29,7 +29,8 @@ test('fetchCatalog: repo.json -> pluginLists -> plugins', async () => {
   const fetchFn = async (url) => ({
     ok: true,
     status: 200,
-    json: async () => pages[url],
+    headers: { get: () => null },
+    text: async () => JSON.stringify(pages[url]),
   });
   const catalog = await fetchCatalog(['https://x.example/repo.json'], fetchFn);
   assert.equal(catalog.repos[0].name, 'Repo X');
@@ -121,4 +122,17 @@ test('id yang dirujuk app.js ada di index.html', () => {
   }
   new Function(js.replace(/'use strict';/, ''));
   new Function(fs.readFileSync('public/moviebox-client.js', 'utf8'));
+});
+
+
+test('selector CSS kritis dan versi konsisten', () => {
+  const fs = require('fs');
+  const css = fs.readFileSync('public/style.css', 'utf8');
+  for (const sel of ['.danmaku-msg', '.player-wrap:fullscreen', 'body.playing .chat-panel']) {
+    assert.ok(css.includes(sel), `selector hilang: ${sel}`);
+  }
+  const version = require('../package.json').version;
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  assert.ok(html.includes(`v${version}`), 'label versi tak sama');
+  assert.ok(html.includes(`v=${version}`), 'query versi tak sama');
 });
