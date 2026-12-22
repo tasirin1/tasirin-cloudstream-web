@@ -204,7 +204,7 @@ async function detail(detailPath) {
   const subject = (data && data.subject) || {};
   const isSeries = [2, 7].includes(subject.subjectType);
   const episodes = [];
-  for (const season of (data && data.resource && data.resource.seasons) || []) {
+  for (const season of ((data && data.resource && data.resource.seasons) || []).filter(Boolean)) {
     const se = season.se || 1;
     const maxEp = Math.min(season.maxEp || 0, 2000);
     for (let ep = 1; ep <= maxEp; ep++) episodes.push({ se, ep, name: `S${se} E${ep}` });
@@ -221,7 +221,7 @@ async function detail(detailPath) {
     rating: String(subject.imdbRatingValue || ''),
     description: String(subject.description || ''),
     detailPath: String(subject.detailPath || detailPath),
-    dubs: (subject.dubs || []).map((d) => ({
+    dubs: (subject.dubs || []).filter(Boolean).map((d) => ({
       id: String(d.subjectId || ''),
       label: String(d.lanName || ''),
       detailPath: String(d.detailPath || ''),
@@ -272,7 +272,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
   const seen = new Set();
   for (const dub of wanted) {
     const streams = await playStreams(dub.id, dub.detailPath || detailPath, se, ep);
-    for (const stream of streams) {
+    for (const stream of streams.filter(Boolean)) {
       if (!isPlayableUrl(stream.url)) continue;
       const qualities = String(stream.resolutions || '').split(',')
         .map((q) => parseInt(q, 10)).filter((q) => q > 0);
