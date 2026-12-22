@@ -33,6 +33,7 @@ function holdRemote(ms) {
 
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('room-input').value = params.get('room').toUpperCase();
+else { try { $('room-input').value = localStorage.getItem('csweb-room') || ''; } catch { /* abaikan */ } }
 $('name-input').value = localStorage.getItem('csweb-name') || '';
 
 function randomRoomCode() {
@@ -64,7 +65,7 @@ function joinRoom() {
   }
   $('login-error').textContent = '';
   safeStorage.remove('csweb-no-auto');
-  localStorage.setItem('csweb-name', myName);
+  try { localStorage.setItem('csweb-name', myName); localStorage.setItem('csweb-room', roomCode); } catch { /* abaikan */ }
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   if (ws) { try { ws.close(); } catch { /* abaikan */ } }
@@ -546,8 +547,10 @@ setInterval(() => {
 }, 5000);
 
 // Refresh/deploy ulang: masuk lagi otomatis bila nama dan kode room tersimpan.
-if (!safeStorage.get('csweb-no-auto') &&
-    $('name-input').value.trim() && $('room-input').value.trim().length >= 4) {
+const noAuto = safeStorage.get('csweb-no-auto');
+if (noAuto) safeStorage.remove('csweb-no-auto');
+if (!noAuto && $('name-input').value.trim() &&
+    $('room-input').value.trim().length >= 4) {
   joinRoom();
 }
 
