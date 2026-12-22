@@ -28,7 +28,7 @@ window.MovieBoxClient = (() => {
       };
       let response;
       try {
-        response = await fetch(h + path, { headers });
+        response = await fetch(h + path, { headers, signal: AbortSignal.timeout(12000) });
       } catch (err) {
         lastError = err.message;
         continue;
@@ -84,7 +84,7 @@ window.MovieBoxClient = (() => {
   }
 
   async function sources(id, detailPath, se = 0, ep = 0) {
-    const subject = await detail(detailPath);
+    const subject = await detail(detailPath).catch(() => ({}));
     const dubs = (subject.dubs || []).map((d) => ({
       id: String(d.subjectId || ''),
       label: String(d.lanName || ''),
@@ -122,7 +122,7 @@ window.MovieBoxClient = (() => {
         const data = await fetch(
           `/api/movie/sources?id=${encodeURIComponent(id)}` +
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
-        ).then((r) => r.json());
+          , { signal: AbortSignal.timeout(20000) }).then((r) => r.json());
         for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
       } catch { /* tetap kosong */ }
     }
