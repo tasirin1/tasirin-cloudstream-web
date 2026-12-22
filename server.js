@@ -61,7 +61,7 @@ function normalizePlugin(plugin, repoName) {
 function isPrivateHost(hostname) {
   const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '');
   return host === 'localhost' || host.endsWith('.local') || host === '::1' ||
-    host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') ||
+    host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') ||
     /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
@@ -273,7 +273,7 @@ function createAppServer(options = {}) {
     hits.push(now);
     sourceHits.set(ip, hits);
     if (sourceHits.size > 5000) sourceHits.clear();
-    const id = cleanText(req.query.id, 40);
+    const id = cleanText(req.query.id, 40).replace(/[^A-Za-z0-9_-]/g, '');
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
     const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));

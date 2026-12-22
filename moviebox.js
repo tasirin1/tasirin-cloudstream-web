@@ -242,7 +242,7 @@ async function playStreams(id, detailPath, se, ep) {
   // Detail dipanggil dulu: tanpa itu subject/play sering balas kosong.
   await detail(detailPath).catch(() => null);
   const q =
-    `subjectId=${id}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
+    `subjectId=${encodeURIComponent(id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
     '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
   for (const signType of [0, 1]) {
     const data = await request(`/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`, {
