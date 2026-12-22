@@ -372,7 +372,7 @@ function createAppServer(options = {}) {
       res.send(rewritten);
       return;
     }
-    res.setHeader('Content-Type', /^(video|audio)\//.test(contentType) ? contentType : 'video/mp4');
+    res.setHeader('Content-Type', /^(video|audio)\//i.test(contentType) ? contentType : 'video/mp4');
     for (const header of ['content-length', 'content-range', 'accept-ranges']) {
       const value = upstream.headers.get(header);
       if (value) res.setHeader(header, value);
@@ -567,7 +567,7 @@ if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;
   const { server } = createAppServer();
   server.listen(port, () => {
-    console.log(`tasirin-cloudstream-web jalan di port ${port}`);
+    console.log(`Tasirin Streaming jalan di port ${port}`);
     console.log(`Repository ekstensi: ${parseRepos(process.env.EXTENSION_REPOS).join(', ')}`);
   });
 }

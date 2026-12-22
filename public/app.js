@@ -419,7 +419,7 @@ async function openDetail(item) {
       const list = document.createElement('div');
       list.className = 'sources';
       const attempt = (index) => {
-        applySeq++;
+        const seq = ++applySeq;
         if (attemptCleanup) attemptCleanup();
         const source = data.sources[index];
         if (!source) {
@@ -436,6 +436,7 @@ async function openDetail(item) {
         $('now-playing').textContent = `Diputar buat room: ${currentTitle}`;
         window.scrollTo({ top: 0, behavior: 'smooth' });
         const onError = () => {
+          if (seq !== applySeq) return;
           cleanup();
           // Manual saja: jangan ganti sumber/resolusi otomatis, itu
           // menembak CDN berulang dan memperpanjang batas 429.
@@ -445,6 +446,7 @@ async function openDetail(item) {
           amHost = false; currentTitle = ''; currentUrl = '';
         };
         const onReady = () => {
+          if (seq !== applySeq) return;
           cleanup();
           document.body.classList.add('playing');
           const syncUrl = () => sendSync('url', {
@@ -462,8 +464,7 @@ async function openDetail(item) {
         };
         attemptCleanup = cleanup;
         player.addEventListener('error', onError);
-        if (player.readyState >= 1) onReady();
-        else player.addEventListener('loadedmetadata', onReady);
+        player.addEventListener('loadedmetadata', onReady);
       };
       data.sources.forEach((source, index) => {
         const btn = document.createElement('button');
@@ -514,6 +515,7 @@ $('stop-playing').addEventListener('click', () => {
   currentUrl = '';
   currentTitle = '';
   amHost = false;
+  if (hls) { hls.destroy(); hls = null; }
   player.removeAttribute('src');
   player.load();
   $('sync-play').classList.add('hidden');

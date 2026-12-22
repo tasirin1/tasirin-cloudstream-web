@@ -353,3 +353,5 @@ body.playing .chat-log { min-height: 1.6rem; max-height: 16vh; }
 button { line-height: 1.2; }
 
 video { height: auto !important; aspect-ratio: 16 / 9; }
+
+video { max-height: none !important; }
