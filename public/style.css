@@ -135,3 +135,54 @@ video {
 }
 .menu { overflow-x: auto; padding-bottom: .3rem; }
 .menu button { white-space: nowrap; }
+
+/* Rapikan tombol: berbingkai, membulat, jarak konsisten. */
+button {
+  border: 1px solid #3a4356;
+  border-radius: 999px;
+  background: #1b2230;
+  color: #e8ecf4;
+  padding: .55rem 1rem;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover { border-color: #5b6b8c; background: #232c3f; }
+button:active { transform: scale(.98); }
+button.primary {
+  background: #e50914;
+  border-color: #e50914;
+  color: #fff;
+  font-weight: 700;
+}
+input {
+  border: 1px solid #3a4356;
+  border-radius: 999px;
+  background: #141a26;
+  color: #e8ecf4;
+  padding: .6rem 1rem;
+}
+.topbar {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: .5rem; padding: .7rem .2rem;
+  border-bottom: 1px solid #232c3f; margin-bottom: .8rem;
+}
+.menu { display: flex; gap: .5rem; margin: .8rem 0; }
+.sections { display: flex; gap: .5rem; overflow-x: auto; padding: .4rem 0; }
+.sections button { white-space: nowrap; }
+.sections button.primary { background: #e50914; }
+.episodes, .sources {
+  display: flex; flex-wrap: wrap; gap: .5rem; margin: .6rem 0 1rem;
+}
+.movie-card {
+  border: 1px solid #232c3f; border-radius: 14px;
+  overflow: hidden; padding: 0; text-align: left;
+  background: #141a26;
+}
+.movie-card .meta { padding: .5rem .7rem .7rem; }
+.movie-card h3 { margin: 0 0 .2rem; font-size: 1rem; }
+.movie-card p { margin: 0; color: #9aa7bd; font-size: .85rem; }
+#load-more { display: block; margin: 1rem auto; }
+.chat-panel {
+  border: 1px solid #232c3f; border-radius: 16px;
+  padding: .8rem; margin-top: 1rem; background: #111722;
+}
