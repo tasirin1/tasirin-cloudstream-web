@@ -19,6 +19,12 @@ let browseSeq = 0;
 let detailSeq = 0;
 let sourcesSeq = 0;
 let attemptCleanup = null;
+let applyingToken = 0;
+function holdRemote(ms) {
+  applyingRemote = true;
+  const token = ++applyingToken;
+  setTimeout(() => { if (token === applyingToken) applyingRemote = false; }, ms);
+}
 
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('room-input').value = params.get('room').toUpperCase();
@@ -183,7 +189,7 @@ async function applyState(state) {
   // Detak posisi film yang sama: luruskan saja, jangan ambil sumber ulang.
   if (currentUrl && player.readyState >= 1 && state.title &&
       currentTitle === state.title) {
-    applyingRemote = true;
+    holdRemote(600);
     if (Math.abs((player.currentTime || 0) - state.position) > 2) {
       player.currentTime = state.position;
     }
@@ -191,12 +197,10 @@ async function applyState(state) {
       player.play().then(() => $('sync-play').classList.add('hidden'))
         .catch(() => $('sync-play').classList.remove('hidden'));
     } else if (!state.playing && !player.paused) player.pause();
-    setTimeout(() => { applyingRemote = false; }, 600);
     return;
   }
   amHost = false;
-  applyingRemote = true;
-  setTimeout(() => { applyingRemote = false; }, 4000);
+  holdRemote(15000);
   // URL bertanda tangan terikat IP peminta: anggota lain mengambil
   // sumbernya sendiri dengan label/kualitas yang sama.
   if (state.meta && state.meta.detailPath && window.MovieBoxClient) {
@@ -219,6 +223,7 @@ async function applyState(state) {
     ? `Diputar ${state.by}: ${state.title || state.url}`
     : `Diputar buat room: ${state.title || state.url}`;
   const seekTo = () => {
+    if (seq !== applySeq) return;
     if (Math.abs((player.currentTime || 0) - state.position) > 2) {
       player.currentTime = state.position;
     }
@@ -227,7 +232,7 @@ async function applyState(state) {
       player.play().then(() => $('sync-play').classList.add('hidden'))
         .catch(() => $('sync-play').classList.remove('hidden'));
     } else player.pause();
-    setTimeout(() => { applyingRemote = false; }, 300);
+    holdRemote(600);
   };
   if (player.readyState >= 1) seekTo();
   else player.addEventListener('loadedmetadata', seekTo, { once: true });
