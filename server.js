@@ -291,7 +291,7 @@ function createAppServer(options = {}) {
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
     const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));
     if (!id || !detailPath) throw new Error('id/detailPath kosong');
-    const sources = await cached(`sources:${id}:${se}:${ep}`, 5 * 60 * 1000,
+    const sources = await cached(`sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
       () => moviebox.sources(id, detailPath, se, ep));
     return {
       sources: sources.map((s) => ({
@@ -333,6 +333,7 @@ function createAppServer(options = {}) {
       cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
     } else if (upstream.status >= 500) {
       // Penolakan lain: coba sekali lagi sesudah jeda singkat.
+      if (upstream.body) upstream.body.cancel().catch(() => {});
       await new Promise((r) => setTimeout(r, 1200));
       try {
         upstream = await fetchPublic(entry.url, {
@@ -363,8 +364,7 @@ function createAppServer(options = {}) {
         const trimmed = line.trim();
         if (!trimmed) return line;
         if (trimmed.startsWith('#')) {
-          return line.replace(/URI="([^"]+)"/g, (m, uri) =>
-            `URI="${registerStream(new URL(uri, entry.url).href, entry.headers)}"`);
+          return line.replace(/URI="([^"]+)"/g, (m, uri) => { try { return `URI="${registerStream(new URL(uri, entry.url).href, entry.headers)}"`; } catch { return m; } });
         }
         try { return registerStream(new URL(trimmed, entry.url).href, entry.headers); } catch { return line; }
       }).join('\n');

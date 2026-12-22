@@ -419,6 +419,7 @@ async function openDetail(item) {
       const list = document.createElement('div');
       list.className = 'sources';
       const attempt = (index) => {
+        applySeq++;
         if (attemptCleanup) attemptCleanup();
         const source = data.sources[index];
         if (!source) {
@@ -426,7 +427,7 @@ async function openDetail(item) {
           return;
         }
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
-        holdRemote(8000);
+        holdRemote(1500);
         currentUrl = null;
         loadVideo(url);
         player.play().catch(() => {});
@@ -441,7 +442,7 @@ async function openDetail(item) {
           $('now-playing').textContent =
             'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
           document.body.classList.remove('playing');
-          amHost = false; currentTitle = '';
+          amHost = false; currentTitle = ''; currentUrl = '';
         };
         const onReady = () => {
           cleanup();

@@ -62,6 +62,7 @@ window.MovieBoxClient = (() => {
   }
 
   async function playStreams(id, detailPath, se, ep) {
+    await detail(detailPath).catch(() => null);
     const q =
       `subjectId=${encodeURIComponent(id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
       '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';

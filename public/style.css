@@ -351,3 +351,5 @@ body.playing .chat-log { min-height: 1.6rem; max-height: 16vh; }
 .episodes button, .sources button { border-radius: 999px; padding: .4rem .85rem; font-size: .85rem; min-height: 0; }
 #load-more { border-radius: 999px; }
 button { line-height: 1.2; }
+
+video { height: auto !important; aspect-ratio: 16 / 9; }
