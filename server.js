@@ -58,13 +58,39 @@ function normalizePlugin(plugin, repoName) {
   };
 }
 
+function isPrivateHost(hostname) {
+  const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host.endsWith('.local') || host === '::1' ||
+    host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') ||
+    host.startsWith('::ffff:') ||
+    /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    /^\d+$/.test(host);
+}
+
 async function fetchJson(url, fetchFn) {
-  const res = await fetchFn(url, {
-    headers: { 'user-agent': 'tasirin-cloudstream-web/0.1' },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  let current = url;
+  for (let hop = 0; hop < 5; hop++) {
+    const target = new URL(current);
+    if (!/^https?:$/.test(target.protocol) || isPrivateHost(target.hostname)) {
+      throw new Error('host tidak diizinkan');
+    }
+    const res = await fetchFn(current, {
+      headers: { 'user-agent': 'tasirin-cloudstream-web/0.1' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15000),
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) {
+      current = new URL(res.headers.get('location'), current).href;
+      continue;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    if (text.length > 2 * 1024 * 1024) throw new Error('JSON terlalu besar');
+    return JSON.parse(text);
+  }
+  throw new Error('terlalu banyak redirect');
 }
 
 // Repository ekstensi CloudStream: repo.json -> pluginLists[] -> plugins.json[]
@@ -221,15 +247,6 @@ function createAppServer(options = {}) {
       }
     }
     return `/api/stream/${id}`;
-  }
-  function isPrivateHost(hostname) {
-    const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '');
-    return host === 'localhost' || host.endsWith('.local') || host === '::1' ||
-      host.startsWith('fe80:') || host.startsWith('::ffff:') ||
-      /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
-      /^\d+$/.test(host);
   }
   async function fetchPublic(url, options) {
     let current = url;
