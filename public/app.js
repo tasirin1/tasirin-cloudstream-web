@@ -84,7 +84,9 @@ function joinRoom() {
   });
   ws.addEventListener('close', () => {
     if (!appScreen.classList.contains('hidden')) {
-      renderChat({ system: true, text: 'Koneksi putus. Muat ulang halaman buat gabung lagi.' });
+      renderChat({ system: true, text: 'Koneksi putus, menyambung lagi otomatis...' });
+      joining = false;
+      setTimeout(joinRoom, 2000);
     }
   });
 }
@@ -487,3 +489,8 @@ $('sync-play').addEventListener('click', () => {
 setInterval(() => {
   if (amHost && currentUrl && !player.paused && !applyingRemote) sendSync('seek');
 }, 5000);
+
+// Refresh/deploy ulang: masuk lagi otomatis bila nama dan kode room tersimpan.
+if ($('name-input').value.trim() && $('room-input').value.trim().length >= 4) {
+  joinRoom();
+}
