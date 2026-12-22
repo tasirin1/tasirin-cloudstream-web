@@ -433,7 +433,14 @@ async function openDetail(item) {
         amHost = true;
         $('now-playing').textContent = `Diputar buat room: ${currentTitle}`;
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        const onError = () => { cleanup(); setTimeout(() => attempt(index + 1), 900); };
+        const onError = () => {
+          cleanup();
+          // Manual saja: jangan ganti sumber/resolusi otomatis, itu
+          // menembak CDN berulang dan memperpanjang batas 429.
+          $('now-playing').textContent =
+            'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
+          document.body.classList.remove('playing');
+        };
         const onReady = () => {
           cleanup();
           document.body.classList.add('playing');
