@@ -313,3 +313,11 @@ body.playing .chat-panel {
 body.playing .chat-log { max-height: 34vh; }
 body.playing #chat-toggle { display: none; }
 body.playing #chat-close { display: none; }
+/* Panel chat ringkas: log pendek, baris kirim sejajar. */
+body.playing .chat-log { height: 18vh; max-height: 18vh; }
+.chat-panel form.row { align-items: center; }
+.chat-panel form.row input { flex: 1; min-width: 0; }
+.chat-panel form.row button {
+  flex: none; border-radius: 999px; padding: .35rem 1rem;
+  min-height: 0; height: auto;
+}
