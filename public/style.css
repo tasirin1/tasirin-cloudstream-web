@@ -268,3 +268,5 @@ video { border-radius: 14px; background: #000; }
 .chat-msg { padding: .18rem 0; word-break: break-word; }
 .chat-msg.system { color: #9aa7bd; font-size: .85rem; text-align: center; }
 h3 { margin: .8rem 0 .35rem; font-size: 1rem; }
+.detail-head > div { min-width: 0; flex: 1; }
+.detail-head img { width: 96px; }
