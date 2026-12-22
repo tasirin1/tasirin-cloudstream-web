@@ -86,9 +86,20 @@ async function fetchJson(url, fetchFn) {
       continue;
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    if (text.length > 2 * 1024 * 1024) throw new Error('JSON terlalu besar');
-    return JSON.parse(text);
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > 2 * 1024 * 1024) {
+        await reader.cancel().catch(() => {});
+        throw new Error('JSON terlalu besar');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   }
   throw new Error('terlalu banyak redirect');
 }
@@ -147,6 +158,7 @@ function createAppServer(options = {}) {
   const fetchFn = options.fetchFn || fetch;
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -272,7 +284,7 @@ function createAppServer(options = {}) {
     if (hits.length >= 60) throw new Error('terlalu sering, tunggu sebentar');
     hits.push(now);
     sourceHits.set(ip, hits);
-    if (sourceHits.size > 5000) sourceHits.clear();
+    if (sourceHits.size > 5000) sourceHits.delete(sourceHits.keys().next().value);
     const id = cleanText(req.query.id, 40).replace(/[^A-Za-z0-9_-]/g, '');
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
