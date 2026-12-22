@@ -377,3 +377,8 @@ video { max-height: none !important; }
 #chat-toggle{bottom:calc(1rem + env(safe-area-inset-bottom))}
 #search-input{font-size:16px}
 #movie-grid>p{grid-column:1/-1}
+
+.loading{display:flex;align-items:center;gap:.55rem}
+.spinner{width:18px;height:18px;flex:0 0 auto;border-radius:50%;border:3px solid #2b3358;border-top-color:#e50914;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spinner{animation-duration:2s}}

@@ -317,7 +317,7 @@ async function loadBrowse(append) {
   const seq = ++browseSeq;
   $('browse-title').textContent = browseMode.name;
   $('browse-error').textContent = '';
-  if (!append) $('movie-grid').innerHTML = '<p class="muted">Memuat film...</p>';
+  if (!append) $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>';
   const page = append ? browseMode.page + 1 : browseMode.page;
   const url = browseMode.kind === 'search'
     ? `/api/movie/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
@@ -366,7 +366,7 @@ async function openDetail(item) {
   showView('detail');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   const body = $('detail-body');
-  body.innerHTML = '<p class="muted">Memuat detail...</p>';
+  body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
   let detail;
   try {
     detail = await fetch(`/api/movie/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
@@ -402,7 +402,7 @@ async function openDetail(item) {
   body.appendChild(sourceBox);
   const loadSources = async (se, ep, label) => {
     const seq = ++sourcesSeq;
-    sourceBox.innerHTML = '<p class="muted">Mencari sumber putar...</p>';
+    sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
     sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
       const data = { sources: await window.MovieBoxClient.sources(
