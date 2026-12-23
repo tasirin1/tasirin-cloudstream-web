@@ -471,7 +471,6 @@ async function mobileDetailFull(detailPath) {
 
 
 async function detail(detailPath) {
-  try { return await mobileDetailFull(detailPath); } catch {}
   const data = await h5Request(`/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`, { refererPath: `movies/${detailPath}` });
   const subject = (data && data.subject) || {};
   const isSeries = [2, 7].includes(subject.subjectType);
