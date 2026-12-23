@@ -148,7 +148,7 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
   const bodyText = body == null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
   let lastError = null;
 
-  for (const host of HOSTS) {
+  for (const host of HOSTS.slice(0, 3)) {
     const url = host + pathWithQuery;
     const ts = Date.now();
     const headers = {
@@ -172,7 +172,7 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
         method,
         headers,
         body: bodyText == null ? undefined : bodyText,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(3000),
       });
     } catch (err) {
       lastError = err.message;
@@ -314,7 +314,39 @@ async function mobileDetail(id) {
 
 // ---------------------------------------------------------------------- API
 
-async function home(sectionKey, page = 1) {
+
+let h5Bearer = '';
+async function h5Request(path, { method = 'GET', body = null, refererPath = '' } = {}) {
+  const headers = {
+    'Content-Type': 'application/json', Accept: 'application/json',
+    Origin: 'https://moviebox01.com', Referer: `https://moviebox01.com/${refererPath}`,
+    'X-Request-Lang': 'id', 'X-Client-Info': JSON.stringify({ timezone: 'Asia/Jakarta' }),
+    'X-No-High-Risk-Restrict': '0',
+    ...(h5Bearer ? { Authorization: `Bearer ${h5Bearer}` } : { 'X-Client-Token': clientToken() }),
+  };
+  const response = await fetch('https://movie-box.co' + path, {
+    method, headers, body: body == null ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  const xUser = response.headers.get('x-user');
+  if (xUser) { try { h5Bearer = JSON.parse(xUser).token || h5Bearer; } catch {} }
+  const root = await response.json().catch(() => null);
+  if (root && root.code === 0) return root.data;
+  throw new Error(`MovieBox H5: ${root ? root.code : response.status}`);
+}
+async function h5Home(sectionKey, page = 1) {
+  const key = String(sectionKey || SECTIONS[0][0]);
+  const filter = async (genre, country) => toItems((await h5Request('/wefeed-h5api-bff/subject/filter', { method: 'POST', body: { page, perPage: 20, channelId: 1, classify: 'All', country, year: 'All', genre, sort: 'Latest' } }) || {}).items);
+  if (key === SECTIONS[1][0]) return filter('All', 'United States');
+  if (key === SECTIONS[3][0]) return filter('Animation', 'Japan');
+  const [kind, value = ''] = key.split(/:(.*)/s).filter((x) => x !== '');
+  if (kind === 'hororindo') return filter('Horror', 'Indonesia');
+  if (kind === 'genre') return filter(value, 'All');
+  const data = await h5Request(`/wefeed-h5api-bff/subject/trending?page=${page}&perPage=20`);
+  return toItems(data && data.subjectList);
+}
+
+async function mobileHome(sectionKey, page = 1) {
   const key = String(sectionKey || SECTIONS[0][0]);
   const splitAt = key.indexOf(':');
   const kind = splitAt >= 0 ? key.slice(0, splitAt) : key;
@@ -348,12 +380,23 @@ async function home(sectionKey, page = 1) {
   return list;
 }
 
-async function search(query, page = 1) {
+async function mobileSearch(query, page = 1) {
   const data = await dataOf('/wefeed-mobile-bff/subject-api/search/v2', {
     method: 'POST',
     body: { page, perPage: 20, keyword: query },
   });
   return toItems(subjectsOf(data));
+}
+
+
+async function home(sectionKey, page = 1) {
+  try { const list = await mobileHome(sectionKey, page); if (list.length) return list; } catch {}
+  return h5Home(sectionKey, page);
+}
+async function search(query, page = 1) {
+  try { const list = await mobileSearch(query, page); if (list.length) return list; } catch {}
+  const data = await h5Request('/wefeed-h5api-bff/subject/search', { method: 'POST', body: { keyword: query, page, perPage: 20 } });
+  return toItems(data && data.items);
 }
 
 // detailPath di sini = subjectId (kunci item dari home/search). Slug lama
