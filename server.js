@@ -182,7 +182,24 @@ function createAppServer(options = {}) {
     setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
   }));
 
-  app.get('/healthz', (req, res) => res.json({ ok: true }));
+  // Status fetch CDN terakhir (termasuk kesalahan) buat diagnosis:
+  // kelihatan di log server dan di /healthz tanpa harus menebak.
+  let lastStream = null;
+  function noteStream(url, status, contentType, error) {
+    let host = '';
+    try { host = new URL(url).hostname; } catch { /* abaikan */ }
+    const message = error ? String(error.message || error).slice(0, 200) : '';
+    lastStream = {
+      status,
+      host,
+      at: new Date().toISOString(),
+      contentType: contentType || '',
+      ...(message ? { error: message } : {}),
+    };
+    console.log(`[stream] status=${status} host=${host || '-'} content-type=${contentType || '-'}${message ? ` error=${message}` : ''}`);
+  }
+
+  app.get('/healthz', (req, res) => res.json({ ok: true, lastStream }));
 
   let catalogCache = null;
   let catalogCacheAt = 0;
@@ -328,9 +345,12 @@ function createAppServer(options = {}) {
         signal: AbortSignal.timeout(120000),
       });
     } catch (err) {
+      noteStream(entry.url, 0, '', err);
       res.status(502).type('text/plain').send(`Gagal mengambil video: ${err.message}`);
       return;
     }
+    noteStream(upstream.url || entry.url, upstream.status,
+      upstream.headers.get('content-type') || '');
     if (upstream.status === 429) {
       cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
     } else if (upstream.status >= 500) {
@@ -346,7 +366,12 @@ function createAppServer(options = {}) {
           },
           signal: AbortSignal.timeout(120000),
         });
-      } catch { /* pakai respons sebelumnya */ }
+        noteStream(upstream.url || entry.url, upstream.status,
+          upstream.headers.get('content-type') || '');
+      } catch (err) {
+        noteStream(entry.url, 0, '', err);
+        /* pakai respons sebelumnya */
+      }
     }
     if (upstream.status === 429) cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
     if (!upstream.ok && upstream.status !== 206) {
