@@ -414,7 +414,7 @@ async function openDetail(item) {
         return;
       }
       data.sources = data.sources.flatMap((s) => s.directUrl
-        ? [{ ...s, url: s.directUrl, via: 'langsung' }, { ...s, via: 'proksi' }] : [s]);
+        ? [{ ...s, via: 'proksi' }, { ...s, url: s.directUrl, via: 'langsung' }] : [s]);
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');

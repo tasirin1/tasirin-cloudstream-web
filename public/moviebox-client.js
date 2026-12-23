@@ -102,6 +102,21 @@ window.MovieBoxClient = (() => {
 
     const out = [];
     const seen = new Set();
+    // Server dulu (MovieBoxWeb + header signCookie lewat proksi);
+    // browser lama hanya cadangan bila server kosong.
+    try {
+      const data = await fetch(
+        `/api/movie/sources?id=${encodeURIComponent(id)}` +
+        `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
+        , { signal: AbortSignal.timeout(30000) }).then((r) => r.json());
+      for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
+    } catch { /* lanjut browser */ }
+    if (out.length) {
+      const rank0 = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);
+      const h2640 = (s) => (/h264|avc/i.test(s.codec) ? 0 : 1);
+      out.sort((a, b) => h2640(a) - h2640(b) || rank0(a) - rank0(b) || b.quality - a.quality);
+      return out;
+    }
     for (const dub of wanted) {
       const streams = await playStreams(dub.id, dub.detailPath || detailPath, se, ep);
       for (const stream of streams.filter(Boolean)) {
