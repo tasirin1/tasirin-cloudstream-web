@@ -12,5 +12,4 @@ COPY server.js moviebox.js start.sh ./
 COPY public ./public
 USER node
 EXPOSE 8080
-ENV WARP_PROXY=http://127.0.0.1:25345
 CMD ["sh", "start.sh"]
