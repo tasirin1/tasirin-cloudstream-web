@@ -53,8 +53,8 @@ async function rawRequest(path, { method = 'GET', body = null, refererPath = '' 
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      Origin: 'https://movie-box.co',
-      Referer: `https://movie-box.co/${refererPath}`,
+      Origin: 'https://moviebox01.com',
+      Referer: `https://moviebox01.com/${refererPath}`,
       'X-Request-Lang': 'id',
       'X-Client-Info': JSON.stringify({ timezone: 'Asia/Jakarta' }),
       'X-No-High-Risk-Restrict': '0',
