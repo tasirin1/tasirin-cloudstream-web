@@ -5,7 +5,7 @@ const path = require('path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
-const moviebox = require('./moviebox');
+const moviebox = require('./winbu');
 const { ProxyAgent } = require('undici');
 const warpDispatcher = process.env.WARP_PROXY ? new ProxyAgent(process.env.WARP_PROXY) : undefined;
 

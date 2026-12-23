@@ -1,0 +1,289 @@
+'use strict';
+
+// Winbu (winbu.org) — ditiru dari WinbuProvider.kt repo AnimeX
+// (HatsuneMikuUwU/AnimeX). Situs WordPress: beranda/pencarian/detail
+// scrape HTML, sumber lewat POST wp-admin/admin-ajax.php
+// action=player_ajax, lalu extractor pihak ketiga (Pixeldrain, Gofile,
+// Blogger/googlevideo, Abyss, Filedon, Buzzheavier, StrP2P).
+// Sub Indonesia, bukan dub. Domain bisa diganti env WINBU_HOST.
+
+const HOST = (process.env.WINBU_HOST || 'https://winbu.org').replace(/\/$/, '');
+const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36';
+
+const SECTIONS = [
+  ['ongoing', 'Ongoing'],
+  ['completed', 'Completed'],
+  ['movie', 'Movie Series'],
+];
+const SECTION_URL = {
+  ongoing: '/daftar-anime-2/?status=Currently+Airing&order=update',
+  completed: '/daftar-anime-2/?status=Finished+Airing&order=update',
+  movie: '/daftar-anime-2/?title=&status=&type=Film&order=update',
+};
+
+function unescapeHtml(s) {
+  return String(s || '')
+    .replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+    .replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+}
+function stripTags(s) {
+  return unescapeHtml(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+function fixUrl(u) {
+  if (!u) return '';
+  u = unescapeHtml(u).trim();
+  if (u.startsWith('//')) return 'https:' + u;
+  if (/^https?:\/\//.test(u)) return u;
+  return HOST + (u.startsWith('/') ? u : '/' + u);
+}
+// detailPath = path tanpa garis miring, '/' diganti '~' agar lolos
+// pembersih server.js. Contoh: anime~isekai-nonbiri-nouka-2
+function encodePath(url) {
+  try { return new URL(url).pathname.replace(/^\/|\/$/g, '').replace(/\//g, '~'); }
+  catch { return ''; }
+}
+function decodePath(detailPath) {
+  return HOST + '/' + String(detailPath || '').replace(/~/g, '/') + '/';
+}
+
+async function fetchText(url, options = {}) {
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      'User-Agent': UA,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      Referer: options.referer || HOST + '/',
+      ...(options.headers || {}),
+    },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error(`Winbu HTTP ${res.status}`);
+  return res.text();
+}
+
+function parseItems(html) {
+  const out = [];
+  const seen = new Set();
+  const re = /<a\s+href="([^"]+)"\s+class="ml-mask"(?:\s+title="([^"]*)")?[^>]*>([\s\S]*?)<\/a>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const href = fixUrl(m[1]);
+    const detailPath = encodePath(href);
+    if (!detailPath || seen.has(detailPath)) continue;
+    const inner = m[3];
+    const judul = inner.match(/class="judul"[^>]*>([\s\S]*?)<\/div>/);
+    const title = stripTags(judul ? judul[1] : (m[2] || ''));
+    if (!title) continue;
+    const img = inner.match(/<img[^>]+src="([^"]+)"/);
+    seen.add(detailPath);
+    out.push({
+      id: detailPath,
+      title,
+      type: /\/film\//.test(href) ? 'movie' : 'series',
+      poster: img ? fixUrl(img[1]) : '',
+      year: '', genre: '', country: '', rating: '',
+      detailPath,
+    });
+  }
+  return out;
+}
+
+function pageUrl(base, page) {
+  if (page <= 1) return HOST + base;
+  const [path, query] = base.split('?');
+  return `${HOST}${path.replace(/\/$/, '')}/page/${page}/${query ? '?' + query : ''}`;
+}
+
+async function home(sectionKey, page = 1) {
+  const base = SECTION_URL[sectionKey] || SECTION_URL.ongoing;
+  return parseItems(await fetchText(pageUrl(base, page)));
+}
+
+async function search(query, page = 1) {
+  const q = encodeURIComponent(query);
+  const url = page <= 1 ? `${HOST}/?s=${q}` : `${HOST}/page/${page}/?s=${q}`;
+  return parseItems(await fetchText(url));
+}
+
+function parseDetail(html, detailPath) {
+  const meta = (prop) => {
+    const m = html.match(new RegExp(`<meta[^>]+(?:property|name)="${prop}"[^>]+content="([^"]*)"`));
+    return m ? unescapeHtml(m[1]) : '';
+  };
+  const judul = html.match(/class="judul"[^>]*>([\s\S]*?)<\/div>/);
+  const title = stripTags(judul ? judul[1] : meta('og:title').replace(/\s*-\s*Winbu.*/i, '').replace(/Nonton\s+/i, ''));
+  const img = html.match(/class="mli-thumb"[^>]*src="([^"]+)"|<img[^>]+src="([^"]+)"[^>]+class="mli-thumb"/);
+  const desc = html.match(/class="mli-desc"[^>]*>([\s\S]*?)<\/div>/);
+  const genres = [...html.matchAll(/itemprop="genre"[^>]*>([^<]+)</g)].map((x) => stripTags(x[1]));
+  const rating = html.match(/itemprop="ratingValue"[^>]*>([^<]+)</);
+  const year = (title.match(/\((\d{4})\)/) || [])[1] || '';
+
+  const episodes = [];
+  const seen = new Set();
+  const epRe = /<a\s+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  let m;
+  while ((m = epRe.exec(html))) {
+    const href = fixUrl(m[1]);
+    if (!/episode|\/eps\//i.test(href)) continue;
+    const name = stripTags(m[2]);
+    const epNum = Number((name.match(/Episode\s*(\d+)/i) || href.match(/-episode-(\d+)/i) || href.match(/\/eps\/(\d+)/i) || [])[1] || 0);
+    if (!epNum || seen.has(href)) continue;
+    seen.add(href);
+    episodes.push({ se: 1, ep: epNum, name: name || `Episode ${epNum}`, url: href });
+  }
+  episodes.sort((a, b) => a.ep - b.ep);
+
+  const isMovie = /\/film\//.test(decodePath(detailPath)) || !episodes.length;
+  return {
+    id: detailPath,
+    title,
+    type: isMovie ? 'movie' : 'series',
+    poster: fixUrl(img ? (img[1] || img[2]) : meta('og:image')),
+    year, genre: [...new Set(genres)].join(', '), country: '',
+    rating: rating ? stripTags(rating[1]) : '',
+    description: stripTags(desc ? desc[1] : meta('description')),
+    detailPath,
+    dubs: [],
+    episodes: isMovie ? [] : episodes.map(({ se, ep, name }) => ({ se, ep, name })),
+    _episodeUrls: episodes,
+  };
+}
+
+async function detail(detailPath) {
+  const html = await fetchText(decodePath(detailPath));
+  const { _episodeUrls, ...rest } = parseDetail(html, detailPath);
+  return rest;
+}
+
+function qualityOf(text) {
+  const n = Number((String(text || '').match(/(\d{3,4})p?/i) || [])[1] || 0);
+  return [360, 480, 720, 1080, 1440, 2160].includes(n) ? n : 0;
+}
+
+async function extract(url, referer) {
+  const out = [];
+  const add = (u, label, quality, headers) => {
+    if (u && /^https?:\/\//.test(u)) out.push({ url: u, label, quality: quality || 0, codec: 'h264', headers: headers || {} });
+  };
+  const media = /\.(mp4|m3u8)(\?|$)/i;
+  try {
+    if (media.test(url) || /googlevideo\.com|blogger\.googleusercontent/.test(url)) {
+      add(url, 'Winbu', qualityOf(url), { Referer: /googlevideo/.test(url) ? 'https://youtube.googleapis.com/' : referer, 'User-Agent': UA });
+      return out;
+    }
+    let m;
+    if ((m = url.match(/pixeldrain\.(?:com|lu)\/(?:u|api\/file)\/([A-Za-z0-9]+)/))) {
+      add(`https://pixeldrain.com/api/file/${m[1]}?download`, 'Pixeldrain', 0,
+        { Referer: `https://pixeldrain.com/u/${m[1]}`, 'User-Agent': UA });
+      return out;
+    }
+    if ((m = url.match(/gofile\.io\/(?:d|w)\/([A-Za-z0-9]+)/))) {
+      for (const wt of ['4fd6sg89d7s6', '1234567890abcdef']) {
+        try {
+          const res = await fetch(`https://api.gofile.io/contents/${m[1]}?wt=${wt}&cache=true`, {
+            headers: { 'User-Agent': UA, Referer: 'https://gofile.io/', Accept: 'application/json' },
+            signal: AbortSignal.timeout(15000),
+          });
+          const root = await res.json().catch(() => null);
+          if (!root || root.status !== 'ok') continue;
+          for (const file of Object.values((root.data && root.data.children) || {})) {
+            if (file.type === 'file' && (file.link || file.directLink)) {
+              add(file.link || file.directLink, 'Gofile', qualityOf(file.name),
+                { Referer: 'https://gofile.io/', 'User-Agent': UA });
+            }
+          }
+          if (out.length) return out;
+        } catch { /* coba token berikutnya */ }
+      }
+      return out;
+    }
+    if (/abyssplayer\.com|abyss\.to|hydrax\.|short\.icu/.test(url)) {
+      const id = (url.match(/(?:abyssplayer\.com|abyss\.to|hydrax\.[a-z]+|short\.icu)\/([A-Za-z0-9]+)/) || [])[1];
+      if (id) {
+        for (const base of ['https://abyss.to/api/source/', 'https://abyssplayer.com/api/source/', 'https://short.icu/']) {
+          try {
+            const res = await fetch(base + id, {
+              method: 'POST',
+              headers: { 'User-Agent': UA, Referer: url, 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
+              body: new URLSearchParams({ r: referer || '', d: 'abyssplayer.com' }),
+              signal: AbortSignal.timeout(15000),
+            });
+            const root = await res.json().catch(() => null);
+            for (const item of (root && (root.data || root.sources)) || []) {
+              add(item.file || item.src, 'Abyss', qualityOf(item.label || item.type),
+                { Referer: url, 'User-Agent': UA });
+            }
+            if (out.length) return out;
+          } catch { /* endpoint berikutnya */ }
+        }
+      }
+    }
+    // Umum: Filedon, Buzzheavier, Blogger, StrP2P, iframe lain —
+    // ambil halaman embed, cari URL mp4/m3u8/googlevideo di dalamnya.
+    const page = await fetchText(url.replace('/view/', '/embed/'), { referer });
+    const decoded = unescapeHtml(page).replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    const label = /filedon/.test(url) ? 'Filedon' : /buzzheavier/.test(url) ? 'Buzzheavier'
+      : /blogger|google/.test(url) ? 'Blogger' : /strp2p/.test(url) ? 'P2P' : 'Winbu';
+    for (const u of new Set(decoded.match(/https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)[^\s"'<>\\]*/gi) || [])) {
+      add(u, label, qualityOf(u) || qualityOf(page), { Referer: url, 'User-Agent': UA });
+    }
+    for (const u of new Set(decoded.match(/https:\/\/[^\s"'<>\\]*(?:googlevideo\.com\/videoplayback|blogger\.googleusercontent\.com)[^\s"'<>\\]*/g) || [])) {
+      add(u, 'Blogger', 0, { Referer: 'https://youtube.googleapis.com/', 'User-Agent': UA });
+    }
+  } catch { /* extractor gagal = sumber ini dilewati */ }
+  return out;
+}
+
+async function sources(id, detailPath, se = 0, ep = 0) {
+  const detailUrl = decodePath(detailPath);
+  let pageUrl = detailUrl;
+  if (ep > 0) {
+    const html = await fetchText(detailUrl);
+    const parsed = parseDetail(html, detailPath);
+    const found = parsed._episodeUrls.find((e) => e.ep === ep);
+    if (found) pageUrl = found.url;
+  }
+  const html = await fetchText(pageUrl);
+  const embeds = [];
+  const options = [...html.matchAll(/class="east_player_option"[^>]*data-post="([^"]+)"[^>]*data-nume="([^"]+)"(?:[^>]*data-type="([^"]*)")?[^>]*>([\s\S]*?)<\/div>/g)];
+  for (const [, post, nume, type, inner] of options) {
+    try {
+      const res = await fetchText(`${HOST}/wp-admin/admin-ajax.php`, {
+        method: 'POST',
+        referer: pageUrl,
+        headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ action: 'player_ajax', post, nume, type: type || 'schtml' }),
+      });
+      const src = (res.match(/src=["']([^"']+)["']/i) || res.match(/https?:\/\/[^\s"'<>]+/i) || [])[1];
+      if (src) embeds.push({ url: fixUrl(src), label: stripTags(inner) || `Server ${nume}` });
+    } catch { /* server ini dilewati */ }
+  }
+  if (!embeds.length) {
+    for (const m of html.matchAll(/<iframe[^>]+(?:src|data-src)="([^"]+)"/g)) {
+      if (!/youtube/.test(m[1])) embeds.push({ url: fixUrl(m[1]), label: 'Winbu' });
+    }
+    for (const m of html.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+      if (/pixeldrain|gofile|filedon|buzzheavier|abyss/.test(m[1])) {
+        embeds.push({ url: fixUrl(m[1]), label: stripTags(m[2]) || 'Winbu' });
+      }
+    }
+  }
+  const out = [];
+  const seen = new Set();
+  for (const embed of embeds.slice(0, 8)) {
+    for (const s of await extract(embed.url, pageUrl)) {
+      if (seen.has(s.url)) continue;
+      seen.add(s.url);
+      out.push({ ...s, label: `${s.label} [${embed.label}]`.slice(0, 60) });
+    }
+  }
+  out.sort((a, b) => b.quality - a.quality);
+  return out;
+}
+
+module.exports = {
+  SECTIONS, home, search, detail, sources,
+  clientToken: () => '',
+  _test: { parseItems, parseDetail, encodePath, decodePath, qualityOf },
+};
