@@ -53,8 +53,8 @@ async function rawRequest(path, { method = 'GET', body = null, refererPath = '' 
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      Origin: 'https://moviebox01.com',
-      Referer: `https://moviebox01.com/${refererPath}`,
+      Origin: 'https://movie-box.co',
+      Referer: `https://movie-box.co/${refererPath}`,
       'X-Request-Lang': 'id',
       'X-Client-Info': JSON.stringify({ timezone: 'Asia/Jakarta' }),
       'X-No-High-Risk-Restrict': '0',
@@ -243,7 +243,7 @@ async function playStreams(id, detailPath, se, ep) {
   const q =
     `subjectId=${encodeURIComponent(id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
     '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
-  for (const signType of [0, 1]) {
+  for (const signType of [1]) {
     const data = await request(`/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`, {
       refererPath: `movies/${detailPath}?id=${id}&type=/movie/detail&lang=id`,
     }).catch(() => null);
