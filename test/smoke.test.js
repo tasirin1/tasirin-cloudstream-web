@@ -107,7 +107,7 @@ test('moviebox: client token dan pemetaan item', () => {
     detailPath: 'one-piece-abc',
   });
   assert.equal(item.type, 'series');
-  assert.equal(item.detailPath, '123'); // kunci detail mobile = subjectId
+  assert.equal(item.detailPath, 'one-piece-abc'); // kunci detail mobile = subjectId
   assert.equal(mb._test.canonicalUrl('https://api6.aoneroom.com/x?b=2&a=1'), '/x?a=1&b=2');
   assert.match(mb._test.xClientToken(1700000000000), /^1700000000000,\w{32}$/);
   assert.match(mb._test.xTrSignature('GET','application/json','application/json','https://api6.aoneroom.com/x?a=1',null,1700000000000), /^1700000000000\|2\|[A-Za-z0-9+/=]+$/);

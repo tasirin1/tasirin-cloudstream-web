@@ -278,7 +278,7 @@ function toItem(item, { filterContent = true, strictWestern = false } = {}) {
     rating: String(item.imdbRatingValue || ''),
     // Detail API mobile dikunci subjectId; slug asli baru diketahui dari
     // detailUrl sesudah detail dimuat, jadi kunci item = id.
-    detailPath: String(item.subjectId),
+    detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
   };
 }
 
