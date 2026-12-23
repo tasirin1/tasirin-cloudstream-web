@@ -401,7 +401,7 @@ async function search(query, page = 1) {
 
 // detailPath di sini = subjectId (kunci item dari home/search). Slug lama
 // tidak bisa dibuka API mobile, jadi ditolak jelas, bukan diam-diam kosong.
-async function detail(detailPath) {
+async function mobileDetailFull(detailPath) {
   const id = String(detailPath || '').trim();
   if (!/^\d+$/.test(id)) throw new Error('detail butuh subjectId, muat ulang daftar filmnya');
   const data = await mobileDetail(id);
@@ -465,6 +465,30 @@ async function detail(detailPath) {
     description: String(data.description || ''),
     detailPath: slugOf(data.detailUrl) || String(data.detailPath || id),
     dubs,
+    episodes,
+  };
+}
+
+
+async function detail(detailPath) {
+  try { return await mobileDetailFull(detailPath); } catch {}
+  const data = await h5Request(`/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`, { refererPath: `movies/${detailPath}` });
+  const subject = (data && data.subject) || {};
+  const isSeries = [2, 7].includes(subject.subjectType);
+  const episodes = [];
+  for (const season of ((data && data.resource && data.resource.seasons) || []).filter(Boolean)) {
+    const se = season.se || 1;
+    for (let ep = 1; ep <= Math.min(season.maxEp || 0, 2000); ep++) episodes.push({ se, ep, name: `S${se} E${ep}` });
+  }
+  if (isSeries && !episodes.length) episodes.push({ se: 1, ep: 1, name: 'Episode 1' });
+  return {
+    id: String(subject.subjectId || ''), title: String(subject.title || '').trim(),
+    type: isSeries ? 'series' : 'movie',
+    poster: subject.cover && subject.cover.url ? subject.cover.url : '',
+    year: String(subject.releaseDate || '').slice(0, 4), genre: String(subject.genre || ''),
+    country: String(subject.countryName || ''), rating: String(subject.imdbRatingValue || ''),
+    description: String(subject.description || ''), detailPath: String(subject.detailPath || detailPath),
+    dubs: (subject.dubs || []).filter(Boolean).map((d) => ({ id: String(d.subjectId || ''), label: String(d.lanName || ''), detailPath: String(d.detailPath || '') })).filter((d) => d.id),
     episodes,
   };
 }
