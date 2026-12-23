@@ -576,7 +576,22 @@ async function sources(id, detailPath, se = 0, ep = 0) {
     }
   }
 
-  // 4. Fallback series: webPlay H5 (CDN-nya butuh Referer movie-box.co).
+  // 4. Fallback H5 bertoken (jalur lama yang sumbernya terbukti keluar).
+  if (!out.length) {
+    for (const dub of wanted) {
+      const slug = dub.detailPath || (/^\d+$/.test(String(detailPath || '')) ? '' : String(detailPath || ''));
+      if (!slug) continue;
+      for (const signType of [1, 0]) {
+        const data = await h5Request(`/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}&streamSignType=${signType}&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`, { refererPath: `movies/${slug}?id=${dub.id}&type=/movie/detail&lang=id` }).catch(() => null);
+        const streams = (data && data.streams) || [];
+        for (const stream of streams.filter(Boolean)) {
+          const qualities = String(stream.resolutions || '').split(',').map((q) => parseInt(q, 10)).filter((q) => q > 0);
+          for (const quality of qualities.length ? qualities : [0]) add(stream.url, quality, dub.label, stream.codecName, { Referer: 'https://movie-box.co/' });
+        }
+        if (streams.length) break;
+      }
+    }
+  }
   if (!out.length && se > 0 && ep > 0) {
     const slug = slugOf(info && info.detailUrl) ||
       (/^\d+$/.test(String(detailPath || '')) ? '' : String(detailPath || ''));
