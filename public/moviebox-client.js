@@ -141,6 +141,13 @@ window.MovieBoxClient = (() => {
         for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
       } catch { /* tetap kosong */ }
     }
+    // Laporkan sumber browser ke server supaya ikut tercatat di log.
+    fetch('/api/movie/sources-log', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sources: out.map((x) => ({
+        label: x.label, codec: x.codec, quality: x.quality, via: x.origin || 'browser',
+      })) }),
+    }).catch(() => {});
     const rank = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);
     const h264 = (s) => (/h264|avc/i.test(s.codec) ? 0 : 1);
     // Browser yang tak bisa h265: sumber h264 didahulukan dari label apa pun.

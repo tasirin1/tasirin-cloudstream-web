@@ -572,14 +572,14 @@ async function sources(id, detailPath, se = 0, ep = 0) {
   const out = [];
   const seen = new Set();
   let seq = 0;
-  const add = (url, quality, label, codec, headers) => {
+  const add = (url, quality, label, codec, headers, via = 'mobile') => {
     if (!isPlayableUrl(url)) return false;
     const key = `${url}|${quality}|${label}`;
     if (seen.has(key)) return false;
     seen.add(key);
     out.push({
       url, quality, label: label || 'Original Audio',
-      codec: String(codec || ''), headers: headers || {}, seq: seq++,
+      codec: String(codec || ''), headers: headers || {}, via, seq: seq++,
     });
     return true;
   };
@@ -606,7 +606,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
             ...(signKey && stream.signCookie ? { [String(signKey)]: String(stream.signCookie) } : {}),
           };
           for (const quality of qualities.length ? qualities : [0]) {
-            if (add(stream.url, quality, dub.label, stream.codecName, headers)) found++;
+            if (add(stream.url, quality, dub.label, stream.codecName, headers, 'MovieBoxWeb')) found++;
           }
         }
         if (found) break;
@@ -627,7 +627,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
       for (const stream of streams.filter(Boolean)) {
         const quality = parseInt(String(stream.resolutions || '').split(',')[0], 10) || 0;
         const headers = stream.signCookie ? { Cookie: String(stream.signCookie) } : {};
-        if (add(stream.url, quality, dub.label, stream.codecName, headers)) found++;
+        if (add(stream.url, quality, dub.label, stream.codecName, headers, 'mobile')) found++;
       }
       return found;
     };
@@ -669,7 +669,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
         const streams = (data && data.streams) || [];
         for (const stream of streams.filter(Boolean)) {
           const qualities = String(stream.resolutions || '').split(',').map((q) => parseInt(q, 10)).filter((q) => q > 0);
-          for (const quality of qualities.length ? qualities : [0]) add(stream.url, quality, dub.label, stream.codecName, { Referer: 'https://movie-box.co/' });
+          for (const quality of qualities.length ? qualities : [0]) add(stream.url, quality, dub.label, stream.codecName, { Referer: 'https://movie-box.co/' }, 'H5');
         }
         if (streams.length) break;
       }
@@ -684,7 +684,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
         .map((q) => parseInt(q, 10)).filter((q) => q > 0);
       for (const quality of qualities.length ? qualities : [0]) {
         add(stream.url, quality, 'Original Audio', stream.codecName,
-          { Referer: `${WEB_HOST}/` });
+          { Referer: `${WEB_HOST}/` }, 'H5');
       }
     }
   }

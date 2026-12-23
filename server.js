@@ -182,24 +182,56 @@ function createAppServer(options = {}) {
     setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
   }));
 
-  // Status fetch CDN terakhir (termasuk kesalahan) buat diagnosis:
-  // kelihatan di log server dan di /healthz tanpa harus menebak.
-  let lastStream = null;
-  function noteStream(url, status, contentType, error) {
-    let host = '';
-    try { host = new URL(url).hostname; } catch { /* abaikan */ }
-    const message = error ? String(error.message || error).slice(0, 200) : '';
-    lastStream = {
-      status,
-      host,
-      at: new Date().toISOString(),
-      contentType: contentType || '',
-      ...(message ? { error: message } : {}),
+  // Log diagnosis stream + sumber: 20 terakhir di memori, kelihatan di
+  // /healthz (lastStreams/lastSources) dan console, tanpa nilai rahasia.
+  const lastStreams = [];
+  const lastSources = [];
+  function hostOf(url) {
+    try { return new URL(url).hostname; } catch { return ''; }
+  }
+  function describeHeaders(headers) {
+    return Object.entries(headers || {}).map(([name, value]) => {
+      const lower = name.toLowerCase();
+      const secret = lower === 'cookie' || lower.includes('sign') ||
+        lower.includes('token') || lower === 'authorization' ||
+        !['referer', 'user-agent', 'range', 'accept', 'accept-language'].includes(lower);
+      return secret ? `${name}=***(${String(value).length})` : name;
+    });
+  }
+  function noteStream(entry) {
+    const record = { at: new Date().toISOString(), ...entry };
+    lastStreams.unshift(record);
+    if (lastStreams.length > 20) lastStreams.length = 20;
+    console.log(`[stream] ${JSON.stringify(record)}`);
+    return record;
+  }
+  function noteSources(via, sources, extra = {}) {
+    const list = (sources || []).slice(0, 50).map((x) => ({
+      label: cleanText(x.label, 60), codec: cleanText(x.codec, 30),
+      quality: Number(x.quality) || 0, via: cleanText(x.via || via, 30),
+    }));
+    const byVia = {};
+    for (const x of list) byVia[x.via] = (byVia[x.via] || 0) + 1;
+    const record = {
+      at: new Date().toISOString(), via, count: list.length, byVia,
+      sources: list, ...extra,
     };
-    console.log(`[stream] status=${status} host=${host || '-'} content-type=${contentType || '-'}${message ? ` error=${message}` : ''}`);
+    lastSources.unshift(record);
+    if (lastSources.length > 20) lastSources.length = 20;
+    console.log(`[sources] ${JSON.stringify(record)}`);
+    return record;
   }
 
-  app.get('/healthz', (req, res) => res.json({ ok: true, lastStream }));
+  app.get('/healthz', (req, res) => res.json({
+    ok: true, lastStream: lastStreams[0] || null, lastStreams, lastSources,
+  }));
+  // Browser melaporkan sumber fallback-nya supaya ikut tercatat.
+  app.post('/api/movie/sources-log', express.json({ limit: '16kb' }), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const sources = Array.isArray(body.sources) ? body.sources : [];
+    noteSources('browser', sources.map((x) => ({ ...x, via: 'browser' })));
+    res.json({ ok: true });
+  });
 
   let catalogCache = null;
   let catalogCacheAt = 0;
@@ -281,16 +313,20 @@ function createAppServer(options = {}) {
   }
   async function fetchPublic(url, options) {
     let current = url;
+    const redirects = [];
     for (let hop = 0; hop < 5; hop++) {
       const target = new URL(current);
       if (!/^https?:$/.test(target.protocol) || isPrivateHost(target.hostname)) {
         throw new Error('host tidak diizinkan');
       }
       const res = await fetch(current, { ...options, redirect: 'manual', ...(warpDispatcher ? { dispatcher: warpDispatcher } : {}) });
-      if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+      if (![301, 302, 303, 307, 308].includes(res.status)) return { res, redirects };
       const location = res.headers.get('location');
-      if (!location) return res;
-      current = new URL(location, current).href;
+      if (!location) return { res, redirects };
+      const next = new URL(location, current).href;
+      redirects.push({ status: res.status, fromHost: hostOf(current), toHost: hostOf(next) });
+      if (res.body) res.body.cancel().catch(() => {});
+      current = next;
     }
     throw new Error('terlalu banyak redirect');
   }
@@ -310,13 +346,16 @@ function createAppServer(options = {}) {
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
     const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));
     if (!id || !detailPath) throw new Error('id/detailPath kosong');
+    let fromCache = true;
     const sources = await cached(`sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
-      () => moviebox.sources(id, detailPath, se, ep));
+      async () => { fromCache = false; return moviebox.sources(id, detailPath, se, ep); });
+    noteSources('server', sources, { id, detailPath, se, ep, cached: fromCache });
     return {
       sources: sources.map((s) => ({
         label: s.label,
         quality: s.quality,
         codec: s.codec,
+        via: s.via || 'mobile',
         url: registerStream(s.url, s.headers),
         directUrl: s.url,
       })),
@@ -325,57 +364,68 @@ function createAppServer(options = {}) {
 
   app.get('/api/stream/:id', async (req, res) => {
     const entry = streamRegistry.get(req.params.id);
+    const range = req.headers.range || '';
     if (!entry || entry.expires < Date.now()) {
+      noteStream({ status: 404, host: '', range, error: 'sumber kedaluwarsa/tidak dikenal' });
       res.status(404).send('Sumber kedaluwarsa, pilih lagi dari daftar sumber.');
       return;
     }
     if (Date.now() < cdnCooldownUntil) {
+      noteStream({ status: 503, host: hostOf(entry.url), range, error: 'cooldown 429 aktif' });
       res.status(503).type('text/plain')
         .send('CDN lagi membatasi server, tunggu dulu baru coba lagi.');
       return;
     }
+    const sentHeaders = {
+      ...entry.headers,
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
+      ...(range ? { Range: range } : {}),
+    };
+    async function attempt(n) {
+      const started = Date.now();
+      try {
+        const { res: upstream, redirects } = await fetchPublic(entry.url, {
+          headers: sentHeaders,
+          signal: AbortSignal.timeout(120000),
+        });
+        const record = {
+          attempt: n, status: upstream.status,
+          host: hostOf(upstream.url || entry.url),
+          contentType: upstream.headers.get('content-type') || '',
+          contentLength: upstream.headers.get('content-length') || '',
+          contentRange: upstream.headers.get('content-range') || '',
+          headersSent: describeHeaders(sentHeaders),
+          range, redirects, durationMs: Date.now() - started,
+        };
+        if (!upstream.ok && upstream.status !== 206) {
+          record.bodySnippet = (await upstream.text().catch(() => '')).slice(0, 500);
+        }
+        noteStream(record);
+        return upstream;
+      } catch (err) {
+        noteStream({
+          attempt: n, status: 0, host: hostOf(entry.url), contentType: '',
+          headersSent: describeHeaders(sentHeaders), range, redirects: [],
+          durationMs: Date.now() - started,
+          error: String(err.message || err).slice(0, 500),
+        });
+        throw err;
+      }
+    }
     let upstream;
     try {
-      upstream = await fetchPublic(entry.url, {
-        headers: {
-          ...entry.headers,
-          'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
-          ...(req.headers.range ? { Range: req.headers.range } : {}),
-        },
-        signal: AbortSignal.timeout(120000),
-      });
+      upstream = await attempt(1);
     } catch (err) {
-      noteStream(entry.url, 0, '', err);
       res.status(502).type('text/plain').send(`Gagal mengambil video: ${err.message}`);
       return;
     }
-    noteStream(upstream.url || entry.url, upstream.status,
-      upstream.headers.get('content-type') || '');
-    if (upstream.status === 429) {
-      cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
-    } else if (upstream.status >= 500) {
+    if (upstream.status >= 500) {
       // Penolakan lain: coba sekali lagi sesudah jeda singkat.
-      if (upstream.body) upstream.body.cancel().catch(() => {});
       await new Promise((r) => setTimeout(r, 1200));
-      try {
-        upstream = await fetchPublic(entry.url, {
-          headers: {
-            ...entry.headers,
-            'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/154.0.0.0 Mobile Safari/537.36',
-            ...(req.headers.range ? { Range: req.headers.range } : {}),
-          },
-          signal: AbortSignal.timeout(120000),
-        });
-        noteStream(upstream.url || entry.url, upstream.status,
-          upstream.headers.get('content-type') || '');
-      } catch (err) {
-        noteStream(entry.url, 0, '', err);
-        /* pakai respons sebelumnya */
-      }
+      try { upstream = await attempt(2); } catch { /* pakai respons sebelumnya */ }
     }
     if (upstream.status === 429) cdnCooldownUntil = Date.now() + 10 * 60 * 1000;
     if (!upstream.ok && upstream.status !== 206) {
-      if (upstream.body) upstream.body.cancel().catch(() => {});
       res.status(502).type('text/plain')
         .send(`CDN menolak video (HTTP ${upstream.status}), coba sumber lain.`);
       return;
