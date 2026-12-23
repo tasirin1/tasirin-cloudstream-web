@@ -500,9 +500,63 @@ function isPlayableUrl(url) {
     !u.includes('macdn.aoneroom.com/other/');
 }
 
+
+// ---- MovieBoxWeb (MrXtron v15, dibongkar dari cs3 builds) ----
+// mainUrl boxmovie.app, fallback movieboxhd.net/netfilm.world; domain player
+// dinamis dari media-player/get-domain; play tanpa streamSignType, referer
+// spa/videoPlayPage, timezone Asia/Kolkata, guest token header x-user,
+// signCookie/signHeaderKey dari respons jadi header stream.
+const WEB_MAIN = 'https://boxmovie.app';
+const WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36';
+let guestToken = '';
+let playerDomain = '';
+let playerDomainAt = 0;
+function captureGuest(headers) {
+  const raw = headers.get('x-user');
+  if (!raw) return;
+  try { guestToken = JSON.parse(raw).token || guestToken; } catch { if (raw.trim()) guestToken = raw.trim(); }
+}
+async function resolvePlayerDomain() {
+  if (playerDomain && Date.now() - playerDomainAt < 10 * 60 * 1000) return playerDomain;
+  try {
+    const r = await fetch(`${WEB_MAIN}/wefeed-h5api-bff/media-player/get-domain`, {
+      headers: {
+        accept: 'application/json', 'accept-language': 'en-US,en;q=0.5',
+        'user-agent': WEB_UA, 'x-client-info': '{"timezone":"Asia/Kolkata"}',
+        referer: `${WEB_MAIN}/`, origin: WEB_MAIN,
+        ...(guestToken ? { 'x-user': guestToken } : {}),
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    captureGuest(r.headers);
+    const root = await r.json().catch(() => null);
+    const domain = root && typeof root.data === 'string' ? root.data.replace(/\/+$/, '') : '';
+    if (domain) { playerDomain = domain; playerDomainAt = Date.now(); return domain; }
+  } catch { /* fallback di bawah */ }
+  return WEB_MAIN;
+}
+async function webPlayJson(host, endpoint, sid, slug, se, ep) {
+  const referer = `${host}/spa/videoPlayPage/movies/${slug}?id=${sid}&type=/movie/detail&detailSe=${se}&detailEp=${ep}&lang=en`;
+  const url = `${host}/wefeed-h5api-bff/subject/${endpoint}?subjectId=${encodeURIComponent(sid)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}`;
+  const r = await fetch(url, {
+    headers: {
+      'user-agent': WEB_UA, accept: 'application/json',
+      'accept-language': 'en-US,en;q=0.9', referer, origin: host,
+      'x-client-info': '{"timezone":"Asia/Kolkata"}', 'x-source': '',
+      'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'same-origin',
+      ...(guestToken ? { 'x-user': guestToken } : {}),
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  captureGuest(r.headers);
+  return r.json().catch(() => null);
+}
+
 async function sources(id, detailPath, se = 0, ep = 0) {
-  const info = await mobileDetail(id).catch(() => ({}));
-  const dubs = dubsOf(info);
+  const h5 = detailPath && !/^\d+$/.test(String(detailPath))
+    ? await detail(detailPath).catch(() => null) : null;
+  const info = h5 ? {} : await mobileDetail(id).catch(() => ({}));
+  const dubs = h5 && h5.dubs.length ? h5.dubs : dubsOf(info);
   const wanted = [];
   const pick = (pattern) => {
     const dub = dubs.find((d) => pattern.test(d.label));
@@ -529,6 +583,36 @@ async function sources(id, detailPath, se = 0, ep = 0) {
     });
     return true;
   };
+
+  // 0. MovieBoxWeb: domain player dinamis, play lalu download.
+  {
+    const host = await resolvePlayerDomain();
+    for (const dub of wanted) {
+      const slug = dub.detailPath || String(detailPath || '');
+      if (!slug || /^\d+$/.test(slug)) continue;
+      for (const endpoint of ['play', 'download']) {
+        const root = await webPlayJson(host, endpoint, dub.id, slug, se, ep).catch(() => null);
+        const data = (root && root.data) || {};
+        const streams = (data.streams || data.list || []).filter(Boolean);
+        const signCookie = data.signCookie || (root && root.signCookie) || '';
+        const signKey = data.signHeaderKey || (root && root.signHeaderKey) || '';
+        let found = 0;
+        for (const stream of streams) {
+          const qualities = String(stream.resolutions || '').split(',')
+            .map((q) => parseInt(q, 10)).filter((q) => q > 0);
+          const headers = {
+            Referer: `${host}/spa/videoPlayPage/movies/${slug}?id=${dub.id}&type=/movie/detail&detailSe=${se}&detailEp=${ep}&lang=en`,
+            ...(signCookie ? { Cookie: String(signCookie) } : {}),
+            ...(signKey && stream.signCookie ? { [String(signKey)]: String(stream.signCookie) } : {}),
+          };
+          for (const quality of qualities.length ? qualities : [0]) {
+            if (add(stream.url, quality, dub.label, stream.codecName, headers)) found++;
+          }
+        }
+        if (found) break;
+      }
+    }
+  }
 
   // 1. Signed streams play-info per dub (+ signCookie jadi header Cookie;
   //    CDN mobile menolak Referer, jadi tidak dipasang).
