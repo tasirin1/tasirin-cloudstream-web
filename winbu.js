@@ -8,6 +8,7 @@
 // Sub Indonesia, bukan dub. Domain bisa diganti env WINBU_HOST.
 
 const HOST = (process.env.WINBU_HOST || 'https://winbu.org').replace(/\/$/, '');
+let gofileGuest = null;
 const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36';
 
 const SECTIONS = [
@@ -173,16 +174,37 @@ async function extract(url, referer) {
       return out;
     }
     let m;
+    // Host mati/terenkripsi: MEGA (enkripsi), VidHide & Kraken (404
+    // terverifikasi 2026-12-23) — lewati cepat, jangan buang waktu.
+    if (/mega\.nz|vidhide|krakenfiles/.test(url)) return out;
     if ((m = url.match(/pixeldrain\.(?:com|lu)\/(?:u|api\/file)\/([A-Za-z0-9]+)/))) {
-      add(`https://pixeldrain.com/api/file/${m[1]}?download`, 'Pixeldrain', 0,
+      let quality = qualityOf(url);
+      try {
+        const info = await fetch(`https://pixeldrain.com/api/file/${m[1]}/info`, {
+          headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000),
+        }).then((r) => r.json());
+        if (info && info.success === false) return out;
+        quality = qualityOf(info && info.name) || quality;
+      } catch { /* info gagal, URL unduhan tetap dicoba */ }
+      add(`https://pixeldrain.com/api/file/${m[1]}?download`, 'Pixeldrain', quality,
         { Referer: `https://pixeldrain.com/u/${m[1]}`, 'User-Agent': UA });
       return out;
     }
     if ((m = url.match(/gofile\.io\/(?:d|w)\/([A-Za-z0-9]+)/))) {
-      for (const wt of ['4fd6sg89d7s6', '1234567890abcdef']) {
+      // Token lama mati (error-token); buat akun tamu dulu. Sebagian
+      // konten kini premium (error-notPremium) — gagal = dilewati.
+      if (!gofileGuest) {
+        gofileGuest = fetch('https://api.gofile.io/accounts', {
+          method: 'POST', headers: { 'User-Agent': UA, 'Content-Type': 'application/json' },
+          body: '{}', signal: AbortSignal.timeout(6000),
+        }).then((r) => r.json()).then((acc) => (acc && acc.data && acc.data.token) || '')
+          .catch(() => '');
+      }
+      const guest = await gofileGuest;
+      for (const wt of ['4fd6sg89d7s6']) {
         try {
           const res = await fetch(`https://api.gofile.io/contents/${m[1]}?wt=${wt}&cache=true`, {
-            headers: { 'User-Agent': UA, Referer: 'https://gofile.io/', Accept: 'application/json' },
+            headers: { 'User-Agent': UA, Referer: 'https://gofile.io/', Accept: 'application/json', ...(guest ? { Authorization: 'Bearer ' + guest } : {}) },
             signal: AbortSignal.timeout(10000),
           });
           const root = await res.json().catch(() => null);
@@ -222,6 +244,19 @@ async function extract(url, referer) {
     if (/strp2p\.com/.test(url)) {
       const id = (url.match(/#([A-Za-z0-9_-]+)/) || url.match(/[?#\/]([A-Za-z0-9_-]{4,})(?:$|[?#&])/) || [])[1];
       const origin = new URL(url).origin;
+      const host = new URL(url).hostname;
+      if (id) {
+        // Endpoint player sekarang: /api/public/resolve?file1=&host=
+        try {
+          const res = await fetch(`${origin}/api/public/resolve?file1=${encodeURIComponent(id)}&host=${encodeURIComponent(host)}`, {
+            headers: { 'User-Agent': UA, Referer: url, 'X-Forwarded-Host': host, Accept: 'application/json' },
+            signal: AbortSignal.timeout(10000),
+          });
+          const text = await res.text();
+          for (const u of text.match(/https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)[^\s"'<>\\]*/gi) || []) add(u, 'P2P', qualityOf(u), { Referer: url, 'User-Agent': UA });
+          if (out.length) return out;
+        } catch { /* endpoint lama */ }
+      }
       if (id) for (const path of ['/api/v1/video?id=', '/api/v1/download?id=']) {
         try {
           const res = await fetch(origin + path + id, { headers: { 'User-Agent': UA, Referer: url, Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
@@ -259,8 +294,10 @@ async function extract(url, referer) {
     for (const u of new Set(decoded.match(/https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)[^\s"'<>\\]*/gi) || [])) {
       add(u, label, qualityOf(u) || qualityOf(page), { Referer: url, 'User-Agent': UA });
     }
+    const itagQ = { 18: 360, 59: 480, 22: 720, 37: 1080 };
     for (const u of new Set(decoded.match(/https:\/\/[^\s"'<>\\]*(?:googlevideo\.com\/videoplayback|blogger\.googleusercontent\.com)[^\s"'<>\\]*/g) || [])) {
-      add(u, 'Blogger', 0, { Referer: 'https://youtube.googleapis.com/', 'User-Agent': UA });
+      const itag = (u.match(/[?&]itag=(\d+)/) || [])[1];
+      add(u, 'Blogger', itagQ[itag] || 0, { Referer: 'https://youtube.googleapis.com/', 'User-Agent': UA });
     }
   } catch { /* extractor gagal = sumber ini dilewati */ }
   return out;
@@ -278,7 +315,8 @@ async function sources(id, detailPath, se = 0, ep = 0) {
   const html = await fetchText(pageUrl);
   const embeds = [];
   const options = [...html.matchAll(/class="east_player_option"[^>]*data-post="([^"]+)"[^>]*data-nume="([^"]+)"(?:[^>]*data-type="([^"]*)")?[^>]*>([\s\S]*?)<\/div>/g)];
-  for (const [, post, nume, type, inner] of options) {
+  // Paralel: berurutan 13 server bisa >30 detik dan klien menyerah.
+  await Promise.all(options.map(async ([, post, nume, type, inner]) => {
     try {
       const res = await fetchText(`${HOST}/wp-admin/admin-ajax.php`, {
         method: 'POST',
@@ -289,7 +327,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
       const src = (res.match(/src=["']([^"']+)["']/i) || res.match(/https?:\/\/[^\s"'<>]+/i) || [])[1];
       if (src) embeds.push({ url: fixUrl(src), label: stripTags(inner) || `Server ${nume}` });
     } catch { /* server ini dilewati */ }
-  }
+  }));
   if (!embeds.length) {
     for (const m of html.matchAll(/<iframe[^>]+(?:src|data-src)="([^"]+)"/g)) {
       if (!/youtube/.test(m[1])) embeds.push({ url: fixUrl(m[1]), label: 'Winbu' });
@@ -301,9 +339,19 @@ async function sources(id, detailPath, se = 0, ep = 0) {
       embeds.push({ url: fixUrl(m[1]), label: stripTags(m[2]) || 'DL' });
     }
   }
+  // Episode lama isinya Blogspot/MEGA/VidHide/Kraken (mati/terenkripsi);
+  // penyelamatnya link unduhan Pixeldrain di ujung daftar. Dulu terpotong
+  // slice(0,12) sesudah 13 opsi player -> 0 sumber. Urutkan yang bisa
+  // diekstrak duluan, dedupe, baru potong.
+  const rank = (u) => /pixeldrain/.test(u) ? 0 : /filedon/.test(u) ? 1
+    : /blogger\.com\/video/.test(u) ? 2 : /strp2p|abyss|short\.icu|hydrax/.test(u) ? 3
+    : /gofile/.test(u) ? 4 : /buzzheavier/.test(u) ? 5
+    : /mega\.nz|vidhide|krakenfiles/.test(u) ? 9 : 6;
+  const uniq = [...new Map(embeds.map((e) => [e.url, e])).values()]
+    .sort((a, b) => rank(a.url) - rank(b.url));
   const out = [];
   const seen = new Set();
-  const extracted = await Promise.all(embeds.slice(0, 12).map(async (embed) => ({ embed, list: await extract(embed.url, pageUrl) })));
+  const extracted = await Promise.all(uniq.slice(0, 16).map(async (embed) => ({ embed, list: await extract(embed.url, pageUrl) })));
   for (const { embed, list } of extracted) {
     for (const s of list) {
       if (seen.has(s.url)) continue;
