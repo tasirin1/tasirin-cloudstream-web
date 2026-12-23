@@ -56,7 +56,7 @@ async function fetchText(url, options = {}) {
       Referer: options.referer || HOST + '/',
       ...(options.headers || {}),
     },
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(12000),
   });
   if (!res.ok) throw new Error(`Winbu HTTP ${res.status}`);
   return res.text();
@@ -183,7 +183,7 @@ async function extract(url, referer) {
         try {
           const res = await fetch(`https://api.gofile.io/contents/${m[1]}?wt=${wt}&cache=true`, {
             headers: { 'User-Agent': UA, Referer: 'https://gofile.io/', Accept: 'application/json' },
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(10000),
           });
           const root = await res.json().catch(() => null);
           if (!root || root.status !== 'ok') continue;
@@ -207,7 +207,7 @@ async function extract(url, referer) {
               method: 'POST',
               headers: { 'User-Agent': UA, Referer: url, 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
               body: new URLSearchParams({ r: referer || '', d: 'abyssplayer.com' }),
-              signal: AbortSignal.timeout(15000),
+              signal: AbortSignal.timeout(10000),
             });
             const root = await res.json().catch(() => null);
             for (const item of (root && (root.data || root.sources)) || []) {
@@ -219,12 +219,43 @@ async function extract(url, referer) {
         }
       }
     }
-    // Umum: Filedon, Buzzheavier, Blogger, StrP2P, iframe lain —
+    if (/strp2p\.com/.test(url)) {
+      const id = (url.match(/#([A-Za-z0-9_-]+)/) || url.match(/[?#\/]([A-Za-z0-9_-]{4,})(?:$|[?#&])/) || [])[1];
+      const origin = new URL(url).origin;
+      if (id) for (const path of ['/api/v1/video?id=', '/api/v1/download?id=']) {
+        try {
+          const res = await fetch(origin + path + id, { headers: { 'User-Agent': UA, Referer: url, Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+          const text = await res.text();
+          if (/not available/i.test(text)) continue;
+          try { const j = JSON.parse(text); for (const k of ['url','stream','file','download','src']) if (/^https?:/.test(j[k]||'')) add(j[k], 'P2P', qualityOf(j[k]), { Referer: url, 'User-Agent': UA }); } catch {}
+          for (const u of text.match(/https?:\/\/[^\s"'<>]+\.(?:mp4|m3u8)[^\s"'<>]*/gi) || []) add(u, 'P2P', qualityOf(u), { Referer: url, 'User-Agent': UA });
+          if (out.length) return out;
+        } catch {}
+      }
+      return out;
+    }
+    if (/buzzheavier\.com/.test(url)) {
+      const id = (url.match(/buzzheavier\.com\/([A-Za-z0-9]+)/) || [])[1];
+      const page = await fetchText(url, { referer });
+      const decoded = unescapeHtml(page);
+      for (const u of decoded.match(/https?:\/\/[^\s"'<>]+\.(?:mp4|m3u8)[^\s"'<>]*/gi) || []) add(u, 'Buzzheavier', qualityOf(u), { Referer: url, 'User-Agent': UA });
+      for (const m of decoded.matchAll(/(?:hx-get|data-url|href)=["']([^"']*(?:download|\/dl\/|\/f\/)[^"']*)["']/gi)) {
+        const href = m[1].startsWith('http') ? m[1] : 'https://buzzheavier.com' + (m[1].startsWith('/') ? m[1] : '/' + m[1]);
+        add(href, 'Buzzheavier', qualityOf(page), { Referer: url, 'User-Agent': UA });
+      }
+      if (!out.length && id) add(`https://buzzheavier.com/download/${id}`, 'Buzzheavier', qualityOf(page), { Referer: url, 'User-Agent': UA });
+      return out;
+    }
+    // Umum: Filedon, Blogger, iframe lain —
     // ambil halaman embed, cari URL mp4/m3u8/googlevideo di dalamnya.
     const page = await fetchText(url.replace('/view/', '/embed/'), { referer });
     const decoded = unescapeHtml(page).replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
     const label = /filedon/.test(url) ? 'Filedon' : /buzzheavier/.test(url) ? 'Buzzheavier'
       : /blogger|google/.test(url) ? 'Blogger' : /strp2p/.test(url) ? 'P2P' : 'Winbu';
+    for (const m of decoded.matchAll(/"(?:download_url|stream_url|url|file_url|direct_url)"\s*:\s*"([^"]+)"/g)) {
+      const u = unescapeHtml(m[1]);
+      if (/^https?:/.test(u) && (/\.(mp4|m3u8)/.test(u) || /r2\.cloudflare|s3/.test(u))) add(u, label, qualityOf(u) || qualityOf(page), { Referer: url, 'User-Agent': UA });
+    }
     for (const u of new Set(decoded.match(/https?:\/\/[^\s"'<>\\]+\.(?:mp4|m3u8)[^\s"'<>\\]*/gi) || [])) {
       add(u, label, qualityOf(u) || qualityOf(page), { Referer: url, 'User-Agent': UA });
     }
@@ -263,16 +294,18 @@ async function sources(id, detailPath, se = 0, ep = 0) {
     for (const m of html.matchAll(/<iframe[^>]+(?:src|data-src)="([^"]+)"/g)) {
       if (!/youtube/.test(m[1])) embeds.push({ url: fixUrl(m[1]), label: 'Winbu' });
     }
-    for (const m of html.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
-      if (/pixeldrain|gofile|filedon|buzzheavier|abyss/.test(m[1])) {
-        embeds.push({ url: fixUrl(m[1]), label: stripTags(m[2]) || 'Winbu' });
-      }
+  }
+  // Link unduhan selalu ikut (provider aslinya begitu), bukan cuma cadangan.
+  for (const m of html.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    if (/pixeldrain|gofile|filedon|buzzheavier|abyss|strp2p|blogger\.com\/video/.test(m[1]) && !embeds.some((e) => e.url === fixUrl(m[1]))) {
+      embeds.push({ url: fixUrl(m[1]), label: stripTags(m[2]) || 'DL' });
     }
   }
   const out = [];
   const seen = new Set();
-  for (const embed of embeds.slice(0, 8)) {
-    for (const s of await extract(embed.url, pageUrl)) {
+  const extracted = await Promise.all(embeds.slice(0, 12).map(async (embed) => ({ embed, list: await extract(embed.url, pageUrl) })));
+  for (const { embed, list } of extracted) {
+    for (const s of list) {
       if (seen.has(s.url)) continue;
       seen.add(s.url);
       out.push({ ...s, label: `${s.label} [${embed.label}]`.slice(0, 60) });
