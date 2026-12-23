@@ -239,18 +239,28 @@ function isPlayableUrl(url) {
 }
 
 async function playStreams(id, detailPath, se, ep) {
-  await detail(detailPath).catch(() => null);
-  const q =
-    `subjectId=${encodeURIComponent(id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
-    '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
-  for (const signType of [1]) {
-    const data = await request(`/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`, {
-      refererPath: `movies/${detailPath}?id=${id}&type=/movie/detail&lang=id`,
-    }).catch(() => null);
-    const streams = (data && data.streams) || [];
-    if (streams.length) return streams;
-  }
-  return [];
+  if (!detailPath) return [];
+  const q = `subjectId=${id}&se=${se}&ep=${ep}&detailPath=${detailPath}` +
+    '&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
+  try {
+    const response = await fetch(`https://movie-box.co/wefeed-h5api-bff/subject/play?${q}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36',
+        Origin: 'https://movie-box.co',
+        Referer: `https://movie-box.co/movies/${detailPath}?id=${id}&type=/movie/detail&detailSe=&detailEp=&lang=en`,
+        Accept: 'application/json',
+        'x-client-info': '{"timezone":"Asia/Calcutta"}',
+        'x-request-lang': 'en',
+        'x-vip-restrict': '0',
+        'x-no-high-risk-restrict': '0',
+        'x-source': '',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) return [];
+    const root = await response.json().catch(() => null);
+    return (root && root.data && root.data.streams) || [];
+  } catch { return []; }
 }
 
 async function sources(id, detailPath, se = 0, ep = 0) {
