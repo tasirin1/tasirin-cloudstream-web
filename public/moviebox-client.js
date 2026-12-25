@@ -346,6 +346,8 @@ window.MovieBoxClient = (() => {
       }
     }
     diag.push(`akhir:${out.length}`);
+    diag.push(out.slice(0, 6).map((x) =>
+      `${String(x.url).toLowerCase().split('?')[0].split('.').pop()}/${x.codec || '?'}/${x.quality}`).join(','));
     window.MovieBoxClient.lastDiag = diag.join(' · ').slice(0, 400);
     // Laporkan sumber browser ke server supaya ikut tercatat di log.
     fetch('/api/movie/sources-log', {
@@ -355,10 +357,21 @@ window.MovieBoxClient = (() => {
       })), diag: window.MovieBoxClient.lastDiag }),
     }).catch(() => {});
     const rank = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);
-    const h264 = (s) => (/h264|avc/i.test(s.codec) ? 0 : 1);
-    // Browser yang tak bisa h265: sumber h264 didahulukan dari label apa pun.
-    out.sort((a, b) => h264(a) - h264(b) ||
-      rank(a) - rank(b) || h264(a) - h264(b) || b.quality - a.quality);
+    // Browser HP umumnya hanya bisa MP4/HLS h264: format dan codec yang
+    // didukung didahulukan, mkv/mpd/h265 ditaruh paling belakang.
+    const formatRank = (s) => {
+      const u = String(s.url || '').toLowerCase().split('?')[0];
+      if (u.endsWith('.mp4')) return 0;
+      if (u.endsWith('.m3u8')) return 1;
+      if (u.endsWith('.mkv')) return 3;
+      if (u.endsWith('.mpd')) return 4;
+      return 2;
+    };
+    const codecRank = (s) => (/h264|avc/i.test(s.codec || '') ? 0
+      : /h265|hevc/i.test(s.codec || '') ? 2 : 1);
+    out.sort((a, b) => formatRank(a) - formatRank(b) ||
+      codecRank(a) - codecRank(b) || rank(a) - rank(b) ||
+      b.quality - a.quality);
     return out;
   }
 

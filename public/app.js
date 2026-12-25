@@ -530,8 +530,11 @@ async function openDetail(item) {
       data.sources.forEach((source, index) => {
         const btn = document.createElement('button');
         btn.type = 'button';
+        const ext = String(source.url || '').toLowerCase().split('?')[0].split('.').pop();
         btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}` +
-          `${/h265|hevc/i.test(source.codec || '') ? ' (h265)' : ''}${source.via ? ' [' + source.via + ']' : ''}${source.origin === 'server' ? ' [server]' : ''}`;
+          `${source.codec ? ' (' + source.codec + ')' : ''}` +
+          `${['mp4', 'm3u8', 'mkv', 'mpd'].includes(ext) ? ' .' + ext : ''}` +
+          `${source.via ? ' [' + source.via + ']' : ''}${source.origin === 'server' ? ' [server]' : ''}`;
         btn.addEventListener('click', () => attempt(index));
         list.appendChild(btn);
       });
