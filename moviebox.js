@@ -3,7 +3,7 @@
 // MovieBox lewat API mobile BFF (wefeed-mobile-bff), ditulis ulang persis
 // provider Android MovieBoxProvider.kt: tiap request ditandatangani
 // x-client-token + x-tr-signature (HMAC-MD5) + x-client-info, token anonim
-// dari header x-user (bootstrap tab-operating), sumber dari play-info
+// dari header x-user (bootstrap visitor-login), sumber dari play-info/v2
 // (+ signCookie), webPlay H5 hanya fallback series. Label dub Indonesia
 // tetap di urutan paling atas.
 //
@@ -14,38 +14,40 @@ const crypto = require('crypto');
 
 const WEB_HOST = 'https://movie-box.co';
 const HOSTS = [
+  'https://apig.inmoviebox.com',
+  'https://apii.inmoviebox.com',
+  'https://api.inmoviebox.com',
+  'https://api7.aoneroom.com',
   'https://api6.aoneroom.com',
   'https://api5.aoneroom.com',
-  'https://api4.aoneroom.com',
   'https://api4sg.aoneroom.com',
+  'https://api4.aoneroom.com',
   'https://api3.aoneroom.com',
-  'https://api6sg.aoneroom.com',
-  'https://api.inprovider.com',
 ];
 
 // Kunci tanda tangan provider: base64 dari base64; decode kedua = kunci HMAC.
 const KEY_DEFAULT_B64 = 'NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw==';
 
-const MODEL = '22101316G';
+const MODEL = 'Pixel 8';
 const UA =
-  'com.community.oneroom/50020042 (Linux; U; Android 14; en_IN; ' + MODEL +
+  'com.community.oneroom/50020134 (Linux; U; Android 14; id_ID; ' + MODEL +
   '; Build/UD1A.230803.041; Cronet/145.0.7582.0)';
 
 const DEVICE_ID = crypto.randomBytes(16).toString('hex');
 const CLIENT_INFO = JSON.stringify({
   package_name: 'com.community.oneroom',
-  version_name: '3.0.03.0529.03',
-  version_code: 50020042,
+  version_name: '4.0.04.1112.03',
+  version_code: 50020134,
   os: 'android',
   os_version: '14',
   device_id: DEVICE_ID,
   install_store: 'official',
   gaid: '1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d',
-  brand: 'xiaomi',
+  brand: 'Google',
   model: MODEL,
-  system_language: 'en',
+  system_language: 'id',
   net: 'NETWORK_WIFI',
-  region: 'US',
+  region: 'ID',
   timezone: 'Asia/Jakarta',
   sp_code: '',
 });
@@ -75,6 +77,8 @@ const SECTIONS = [
 
 let bearer = '';
 let tokenPromise = null;
+let tokenFailUntil = 0;
+let regionBlockedUntil = 0;
 
 // ------------------------------------------------------------------ signing
 
@@ -131,12 +135,30 @@ function absorbToken(xUser) {
   } catch { /* abaikan */ }
 }
 
+function bearerExpired() {
+  try {
+    const payload = JSON.parse(Buffer.from(bearer.split('.')[1], 'base64url').toString('utf8'));
+    return payload.exp && payload.exp * 1000 < Date.now() + 60000;
+  } catch { return false; }
+}
+
 async function currentToken() {
+  if (bearer && bearerExpired()) bearer = '';
   if (bearer) return bearer;
+  if (Date.now() < tokenFailUntil) return null;
   if (!tokenPromise) {
-    tokenPromise = request('/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=', { bootstrap: true })
+    // Visitor login menerbitkan token yang diminta endpoint putar;
+    // tab-operating saja tidak lagi cukup (selaras provider Android).
+    tokenPromise = request('/wefeed-mobile-bff/user-api/visitor-login',
+      { method: 'POST', body: {}, bootstrap: true })
       .catch(() => null)
-      .finally(() => { tokenPromise = null; });
+      .then(() => bearer ? null
+        : request('/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=', { bootstrap: true })
+          .catch(() => null))
+      .finally(() => {
+        tokenPromise = null;
+        if (!bearer) tokenFailUntil = Date.now() + 10 * 60 * 1000;
+      });
   }
   await tokenPromise;
   return bearer || null;
@@ -148,7 +170,10 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
   const bodyText = body == null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
   let lastError = null;
 
-  for (const host of HOSTS.slice(0, 3)) {
+  if (Date.now() < regionBlockedUntil) {
+    throw new Error('MovieBox: Service not available in current region');
+  }
+  for (const host of HOSTS.slice(0, 4)) {
     const url = host + pathWithQuery;
     const ts = Date.now();
     const headers = {
@@ -160,6 +185,8 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
       'x-tr-signature': xTrSignature(method, accept, contentType, url, bodyText, ts),
       'x-client-info': CLIENT_INFO,
       'x-client-status': '0',
+      'x-play-mode': '2',
+      'x-client-build': '1790144723381916466.632cf3fe507b339bc757f117f85b4c4a',
     };
     if (!bootstrap) {
       const token = await currentToken();
@@ -183,10 +210,19 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
     if (xUser) absorbToken(xUser);
 
     if (response.status === 200) {
-      return response.json().catch(() => ({}));
+      const root = await response.json().catch(() => ({}));
+      const dataToken = root && root.data && root.data.token;
+      if (dataToken) bearer = String(dataToken);
+      return root;
     }
     const text = await response.text().catch(() => '');
     lastError = `HTTP ${response.status}: ${text.slice(0, 200)}`;
+    if (response.status === 403 && /not available in current region/i.test(text)) {
+      // IP server di wilayah yang ditolak API mobile: semua host sama,
+      // jangan bakar puluhan detik mencoba satu-satu tiap permintaan.
+      regionBlockedUntil = Date.now() + 10 * 60 * 1000;
+      break;
+    }
     if (![403, 407, 429, 500, 502, 503, 504].includes(response.status)) break;
   }
   throw new Error(`MovieBox: ${lastError}`);
@@ -436,7 +472,7 @@ async function mobileDetailFull(detailPath) {
     }
     if (!episodes.length) {
       const res = await dataOf(
-        `/wefeed-mobile-bff/subject-api/resource?subjectId=${encodeURIComponent(id)}&se=1&ep=1`).catch(() => null);
+        `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(id)}&se=1&ep=1`).catch(() => null);
       for (const item of ((res && res.list) || []).filter(Boolean)) {
         const rawEp = item.episode || item.ep || 0;
         if (rawEp <= 0) continue;
@@ -619,7 +655,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
   for (const dub of wanted) {
     const collect = async (s, e) => {
       const play = await dataOf(
-        `/wefeed-mobile-bff/subject-api/play-info?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`
+        `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`
       ).catch(() => null);
       const streams = (play && play.streams) ||
         (play && play.data && play.data.streams) || [];
@@ -649,7 +685,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
   // 3. Resource per episode per dub.
   for (const dub of wanted) {
     const res = await dataOf(
-      `/wefeed-mobile-bff/subject-api/resource?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
+      `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
     ).catch(() => null);
     const list = ((res && res.list) || []).filter(Boolean);
     const codes = [se * 10000 + ep, se * 100 + ep];

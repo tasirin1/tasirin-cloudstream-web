@@ -277,18 +277,17 @@ async function applyState(state) {
   if (attemptCleanup) attemptCleanup();
   holdRemote(15000);
   // Mode langsung: tiap penonton resolve sumbernya sendiri saat join
-  // (fresh, URL bertanda tangan tidak dibagi). Hanya sumber yang
-  // punya directUrl dari server yang masuk mode langsung; lainnya
-  // tidak. Mode proksi: pakai URL proksi bersama dari host apa adanya.
+  // (fresh, URL bertanda tangan/IP peminta tidak dibagi). Sumber
+  // browser dan directUrl server masuk mode ini; proksi server tidak.
   if (state.meta && state.meta.detailPath && state.meta.mode === 'langsung' &&
       window.MovieBoxClient) {
     try {
       const own = await window.MovieBoxClient.sources(
         state.meta.id, state.meta.detailPath, state.meta.se, state.meta.ep, true);
       const match = own.find((x) => x.label === state.meta.label &&
-        x.quality === state.meta.quality && x.directUrl) ||
-        own.find((x) => x.directUrl);
-      if (match) state = { ...state, url: match.directUrl };
+        x.quality === state.meta.quality && (x.directUrl || x.url)) ||
+        own.find((x) => x.directUrl || x.origin === 'browser');
+      if (match) state = { ...state, url: match.directUrl || match.url };
     } catch { /* cadangan: URL kiriman host apa adanya */ }
     if (seq !== applySeq) return;
   }
@@ -466,12 +465,11 @@ async function openDetail(item) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
         return;
       }
-      // Langsung dulu buat sumber ber-directUrl dari server, proksi
-      // tetap ada sebagai cadangan manual. Lainnya hanya proksi,
-      // tidak ditawarkan langsung.
+      // Langsung dulu buat sumber browser/directUrl server, proksi
+      // tetap ada sebagai cadangan manual buat sumber server.
       data.sources = data.sources.flatMap((s) => s.directUrl
         ? [{ ...s, url: s.directUrl, via: 'langsung' }, { ...s, via: 'proksi' }]
-        : [{ ...s, via: 'proksi' }]);
+        : [{ ...s, via: s.origin === 'server' ? 'proksi' : 'langsung' }]);
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');

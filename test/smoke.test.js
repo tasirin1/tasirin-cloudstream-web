@@ -140,6 +140,25 @@ test('mode langsung: hanya Pixeldrain/Filedon, Blogger proksi', () => {
   assert.ok(server.includes("req.query.fresh === '1'"), 'fresh resolve server hilang');
 });
 
+test('moviebox-client: tanda tangan mobile sama dengan server', () => {
+  const fs = require('fs');
+  const vm = require('vm');
+  const sandbox = { window: {}, TextEncoder, URL, atob, btoa, fetch, AbortSignal, console };
+  vm.runInNewContext(fs.readFileSync('public/moviebox-client.js', 'utf8'), sandbox);
+  const client = sandbox.window.MovieBoxClient._test;
+  const mb = require('../moviebox');
+  assert.equal(client.md5Hex('abc'), '900150983cd24fb0d6963f7d28e17f72');
+  const url = 'https://apig.inmoviebox.com/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=123&se=1&ep=1';
+  assert.equal(
+    client.xTrSignature('GET', 'application/json', 'application/json', url, null, 1700000000000),
+    mb._test.xTrSignature('GET', 'application/json', 'application/json', url, null, 1700000000000));
+  assert.equal(client.xClientToken(1700000000000), mb._test.xClientToken(1700000000000));
+  const src = fs.readFileSync('public/moviebox-client.js', 'utf8');
+  assert.ok(src.includes('visitor-login'), 'visitor-login hilang');
+  assert.ok(src.includes('play-info/v2'), 'play-info/v2 hilang');
+  assert.ok(src.includes('resource/v2'), 'resource/v2 hilang');
+});
+
 test('moviebox: client token dan pemetaan item', () => {
   const mb = require('../moviebox');
   assert.match(mb._test.clientToken(), /^\d+,\w{32}$/);

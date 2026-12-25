@@ -1,8 +1,12 @@
 'use strict';
 
-// Sumber putar diambil langsung dari browser pengguna ke API web MovieBox:
-// URL bertanda tangan CDN terikat IP peminta, jadi server (IP datacenter)
-// ditolak CDN (426), sedangkan browser pengguna diterima.
+// Sumber putar diambil langsung dari browser pengguna:
+// 1. API mobile MovieBox bertanda tangan (visitor-login + play-info/v2 +
+//    resource/v2, selaras provider Android) — IP pengguna di wilayah yang
+//    diterima, sedangkan IP server datacenter ditolak API mobile
+//    ("Service not available in current region").
+// 2. Sumber dari server (MovieBoxWeb + proksi) bila browser kosong.
+// 3. API web H5 lama sebagai cadangan terakhir.
 window.MovieBoxClient = (() => {
   const HOSTS = ['https://movie-box.co', 'https://h5-api.aoneroom.com'];
   let bearer = '';
@@ -83,6 +87,198 @@ window.MovieBoxClient = (() => {
       !u.includes('macdn.aoneroom.com/other/');
   }
 
+
+  // ------------------------------------------------ API mobile bertanda tangan
+  // MD5 murni JS (RFC 1321): WebCrypto tidak menyediakan MD5/HMAC-MD5.
+  function md5Bytes(input) {
+    const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+               5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+               4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+               6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+    const K = [];
+    for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296);
+    const bytes = Array.from(input);
+    const bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    for (let i = 0; i < 8; i++) bytes.push(Math.floor(bitLen / Math.pow(2, 8 * i)) % 256);
+    let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+    const rot = (x, c) => (x << c) | (x >>> (32 - c));
+    for (let off = 0; off < bytes.length; off += 64) {
+      const M = [];
+      for (let i = 0; i < 16; i++) {
+        M[i] = bytes[off + i * 4] | (bytes[off + i * 4 + 1] << 8) |
+          (bytes[off + i * 4 + 2] << 16) | (bytes[off + i * 4 + 3] << 24);
+      }
+      let A = a0, B = b0, C = c0, D = d0;
+      for (let i = 0; i < 64; i++) {
+        let F, g;
+        if (i < 16) { F = (B & C) | (~B & D); g = i; }
+        else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+        else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+        else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+        F = (F + A + K[i] + M[g]) | 0;
+        A = D; D = C; C = B;
+        B = (B + rot(F, S[i])) | 0;
+      }
+      a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+    }
+    const out = [];
+    for (const v of [a0, b0, c0, d0]) {
+      for (let i = 0; i < 4; i++) out.push((v >>> (8 * i)) & 0xff);
+    }
+    return out;
+  }
+  const utf8 = (s) => Array.from(new TextEncoder().encode(s));
+  const md5Hex = (s) => md5Bytes(utf8(s))
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+  function hmacMd5Base64(keyBytes, msg) {
+    let key = keyBytes.slice();
+    if (key.length > 64) key = md5Bytes(key);
+    while (key.length < 64) key.push(0);
+    const inner = md5Bytes(key.map((b) => b ^ 0x36).concat(utf8(msg)));
+    const outer = md5Bytes(key.map((b) => b ^ 0x5c).concat(inner));
+    return btoa(String.fromCharCode(...outer));
+  }
+  // Kunci tanda tangan provider: base64 dari base64 (sama dengan moviebox.js).
+  const SIGN_KEY = Array.from(atob(atob(
+    'NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw==')),
+    (c) => c.charCodeAt(0));
+  const MOBILE_HOSTS = [
+    'https://apig.inmoviebox.com', 'https://apii.inmoviebox.com',
+    'https://api.inmoviebox.com', 'https://api7.aoneroom.com',
+    'https://api6.aoneroom.com', 'https://api5.aoneroom.com',
+  ];
+  const DEVICE_ID = Array.from({ length: 32 },
+    () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+  const CLIENT_INFO = JSON.stringify({
+    package_name: 'com.community.oneroom', version_name: '4.0.04.1112.03',
+    version_code: 50020134, os: 'android', os_version: '14',
+    device_id: DEVICE_ID, install_store: 'official',
+    gaid: '1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d', brand: 'Google',
+    model: 'Pixel 8', system_language: 'id', net: 'NETWORK_WIFI',
+    region: 'ID', timezone: 'Asia/Jakarta', sp_code: '',
+  });
+  let mobileBearer = '';
+  let mobileHost = MOBILE_HOSTS[0];
+
+  function xClientToken(ts) {
+    return `${ts},${md5Hex(String(ts).split('').reverse().join(''))}`;
+  }
+  function canonicalUrl(url) {
+    const uri = new URL(url);
+    const names = [...new Set(uri.searchParams.keys())].sort();
+    if (!names.length) return uri.pathname;
+    const query = names.map((key) =>
+      uri.searchParams.getAll(key).map((value) => `${key}=${value}`).join('&')
+    ).join('&');
+    return `${uri.pathname}?${query}`;
+  }
+  function xTrSignature(method, accept, contentType, url, body, ts) {
+    const bodyHash = body == null ? '' : md5Hex(body.slice(0, 102400));
+    const bodyLength = body == null ? '' : String(utf8(body).length);
+    const canonical = [method.toUpperCase(), accept, contentType, bodyLength,
+      String(ts), bodyHash, canonicalUrl(url)].join('\n');
+    return `${ts}|2|${hmacMd5Base64(SIGN_KEY, canonical)}`;
+  }
+
+  async function mobileRequest(path, { method = 'GET', body = null, bootstrap = false } = {}) {
+    const accept = 'application/json';
+    const contentType = body != null ? 'application/json; charset=utf-8' : 'application/json';
+    let lastError = null;
+    for (const h of [mobileHost, ...MOBILE_HOSTS.filter((x) => x !== mobileHost)]) {
+      const url = h + path;
+      const ts = Date.now();
+      // Hanya header yang diizinkan CORS API mobile; header lain
+      // (x-client-status dll) membuat preflight gagal di browser.
+      const headers = {
+        Accept: accept,
+        'Content-Type': contentType,
+        'x-client-token': xClientToken(ts),
+        'x-tr-signature': xTrSignature(method, accept, contentType, url, body, ts),
+        'x-client-info': CLIENT_INFO,
+        ...(!bootstrap && mobileBearer
+          ? { Authorization: `Bearer ${mobileBearer}` } : {}),
+      };
+      let response;
+      try {
+        response = await fetch(url, {
+          method, headers, body: body == null ? undefined : body,
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch (err) {
+        lastError = err.message;
+        continue;
+      }
+      const xUser = response.headers.get('x-user');
+      if (xUser) {
+        try { mobileBearer = JSON.parse(xUser).token || mobileBearer; } catch { /* abaikan */ }
+      }
+      const root = await response.json().catch(() => null);
+      if (response.status === 200 && root) {
+        if (root.data && root.data.token) mobileBearer = String(root.data.token);
+        mobileHost = h;
+        return root;
+      }
+      lastError = root ? `${root.code || response.status} ${root.message || ''}`
+        : `HTTP ${response.status}`;
+      if (/not available in current region/i.test(lastError)) break;
+    }
+    throw new Error(`MovieBox mobile: ${lastError}`);
+  }
+  const mobileData = async (path, options) => {
+    const root = await mobileRequest(path, options);
+    return (root && root.data) || null;
+  };
+
+  async function mobileToken() {
+    if (mobileBearer) {
+      try {
+        const payload = JSON.parse(atob(mobileBearer.split('.')[1]
+          .replace(/-/g, '+').replace(/_/g, '/')));
+        if (!payload.exp || payload.exp * 1000 > Date.now() + 60000) return;
+      } catch { return; }
+      mobileBearer = '';
+    }
+    await mobileRequest('/wefeed-mobile-bff/user-api/visitor-login',
+      { method: 'POST', body: '{}', bootstrap: true }).catch(() => null);
+    if (!mobileBearer) {
+      await mobileRequest('/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=',
+        { bootstrap: true }).catch(() => null);
+    }
+  }
+
+  async function mobileSources(wanted, se, ep, add) {
+    await mobileToken();
+    for (const dub of wanted) {
+      const res = await mobileData(
+        `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
+      ).catch(() => null);
+      const list = ((res && res.list) || []).filter(Boolean);
+      const codes = [se * 10000 + ep, se * 100 + ep, ep];
+      const chosen = list.filter((item) => codes.includes(item.episode || 0));
+      for (const item of chosen.length ? chosen : (se === 0 && ep === 0 ? list : [])) {
+        add(item.resourceLink || item.url, item.resolution || 0, dub.label, '');
+      }
+      const collect = async (s, e) => {
+        const play = await mobileData(
+          `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`
+        ).catch(() => null);
+        let found = 0;
+        for (const stream of ((play && play.streams) || []).filter(Boolean)) {
+          const qualities = String(stream.resolutions || '').split(',')
+            .map((q) => parseInt(q, 10)).filter((q) => q > 0);
+          for (const quality of qualities.length ? qualities : [0]) {
+            if (add(stream.url, quality, dub.label, stream.codecName || '')) found++;
+          }
+        }
+        return found;
+      };
+      const found = await collect(se, ep);
+      if (!found && ep > 0) await collect(0, 0);
+    }
+  }
+
   async function sources(id, detailPath, se = 0, ep = 0) {
     const subject = await detail(detailPath).catch(() => ({}));
     const dubs = (subject.dubs || []).filter(Boolean).map((d) => ({
@@ -102,44 +298,38 @@ window.MovieBoxClient = (() => {
 
     const out = [];
     const seen = new Set();
-    // Server dulu (MovieBoxWeb + header signCookie lewat proksi);
-    // browser lama hanya cadangan bila server kosong.
-    try {
-      const data = await fetch(
-        `/api/movie/sources?id=${encodeURIComponent(id)}` +
-        `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
-        , { signal: AbortSignal.timeout(30000) }).then((r) => r.json());
-      for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
-    } catch { /* lanjut browser */ }
-    if (out.length) {
-      const rank0 = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);
-      const h2640 = (s) => (/h264|avc/i.test(s.codec) ? 0 : 1);
-      out.sort((a, b) => h2640(a) - h2640(b) || rank0(a) - rank0(b) || b.quality - a.quality);
-      return out;
-    }
-    for (const dub of wanted) {
-      const streams = await playStreams(dub.id, dub.detailPath || detailPath, se, ep);
-      for (const stream of streams.filter(Boolean)) {
-        if (!playable(stream.url)) continue;
-        const qualities = String(stream.resolutions || '').split(',')
-          .map((q) => parseInt(q, 10)).filter((q) => q > 0);
-        for (const quality of qualities.length ? qualities : [0]) {
-          const key = `${stream.url}|${quality}|${dub.label}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          out.push({ url: stream.url, quality, label: dub.label, codec: stream.codecName || '' });
-        }
-      }
-    }
+    const add = (url, quality, label, codec) => {
+      if (!playable(url)) return false;
+      const key = `${url}|${quality}|${label}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      out.push({ url, quality, label, codec: codec || '', origin: 'browser' });
+      return true;
+    };
+    // 1. API mobile langsung dari browser pengguna (IP wilayah diterima).
+    await mobileSources(wanted, se, ep, add).catch(() => null);
+    // 2. Server (MovieBoxWeb + header signCookie lewat proksi).
     if (!out.length) {
-      // Cadangan: sumber dari server, diputar langsung oleh browser.
       try {
         const data = await fetch(
           `/api/movie/sources?id=${encodeURIComponent(id)}` +
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
-          , { signal: AbortSignal.timeout(20000) }).then((r) => r.json());
+          , { signal: AbortSignal.timeout(30000) }).then((r) => r.json());
         for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
-      } catch { /* tetap kosong */ }
+      } catch { /* lanjut H5 */ }
+    }
+    // 3. API web H5 lama.
+    if (!out.length) {
+      for (const dub of wanted) {
+        const streams = await playStreams(dub.id, dub.detailPath || detailPath, se, ep);
+        for (const stream of streams.filter(Boolean)) {
+          const qualities = String(stream.resolutions || '').split(',')
+            .map((q) => parseInt(q, 10)).filter((q) => q > 0);
+          for (const quality of qualities.length ? qualities : [0]) {
+            add(stream.url, quality, dub.label, stream.codecName || '');
+          }
+        }
+      }
     }
     // Laporkan sumber browser ke server supaya ikut tercatat di log.
     fetch('/api/movie/sources-log', {
@@ -156,5 +346,5 @@ window.MovieBoxClient = (() => {
     return out;
   }
 
-  return { sources };
+  return { sources, _test: { md5Hex, xClientToken, xTrSignature } };
 })();
