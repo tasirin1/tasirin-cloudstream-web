@@ -250,7 +250,11 @@ function createAppServer(options = {}) {
     const record = { at: new Date().toISOString(), ...entry };
     lastStreams.unshift(record);
     if (lastStreams.length > 20) lastStreams.length = 20;
-    console.log(`[stream] ${JSON.stringify(record)}`);
+    // Segmen sukses tidak dicetak (banjir log); yang gagal tetap lengkap.
+    // LOG_STREAM=1 mengembalikan log semua segmen.
+    if (process.env.LOG_STREAM === '1' || record.status >= 400 || record.error) {
+      console.log(`[stream] ${JSON.stringify(record)}`);
+    }
     return record;
   }
   function noteSources(via, sources, extra = {}) {
@@ -631,9 +635,11 @@ function createAppServer(options = {}) {
         }
       }
     } catch { /* klien putus di tengah */ }
-    logEvent('stream-end', {
-      host: hostOf(entry.url), bytes, durationMs: Date.now() - streamStarted,
-    });
+    if (process.env.LOG_STREAM === '1' || bytes > 5 * 1024 * 1024) {
+      logEvent('stream-end', {
+        host: hostOf(entry.url), bytes, durationMs: Date.now() - streamStarted,
+      });
+    }
     res.end();
   };
   app.get('/api/stream/:id', streamHandler);
