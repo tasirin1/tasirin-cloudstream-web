@@ -462,7 +462,9 @@ async function openDetail(item) {
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
       if (!data.sources.length) {
-        sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
+        sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>' +
+          (window.MovieBoxClient.lastDiag
+            ? `<p class="muted">${window.MovieBoxClient.lastDiag}</p>` : '');
         return;
       }
       // Langsung dulu buat sumber browser/directUrl server, proksi

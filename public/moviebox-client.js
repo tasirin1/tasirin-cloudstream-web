@@ -35,6 +35,7 @@ window.MovieBoxClient = (() => {
         response = await fetch(h + path, { headers, signal: AbortSignal.timeout(12000) });
       } catch (err) {
         lastError = err.message;
+        diag.push(`${diagName(path)}@${h.split('//')[1].split('.')[0]}:ERR`);
         continue;
       }
       const xUser = response.headers.get('x-user');
@@ -144,10 +145,13 @@ window.MovieBoxClient = (() => {
   const SIGN_KEY = Array.from(atob(atob(
     'NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw==')),
     (c) => c.charCodeAt(0));
+  // Urutan penting: apig/apii.inmoviebox.com tidak membalas header CORS,
+  // jadi dari browser host yang mendukung CORS harus dicoba lebih dulu.
   const MOBILE_HOSTS = [
-    'https://apig.inmoviebox.com', 'https://apii.inmoviebox.com',
     'https://api.inmoviebox.com', 'https://api7.aoneroom.com',
     'https://api6.aoneroom.com', 'https://api5.aoneroom.com',
+    'https://api4sg.aoneroom.com', 'https://api4.aoneroom.com',
+    'https://apig.inmoviebox.com', 'https://apii.inmoviebox.com',
   ];
   const DEVICE_ID = Array.from({ length: 32 },
     () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
@@ -161,6 +165,8 @@ window.MovieBoxClient = (() => {
   });
   let mobileBearer = '';
   let mobileHost = MOBILE_HOSTS[0];
+  let diag = [];
+  const diagName = (path) => path.split('?')[0].split('/').slice(-2).join('/');
 
   function xClientToken(ts) {
     return `${ts},${md5Hex(String(ts).split('').reverse().join(''))}`;
@@ -189,14 +195,15 @@ window.MovieBoxClient = (() => {
     for (const h of [mobileHost, ...MOBILE_HOSTS.filter((x) => x !== mobileHost)]) {
       const url = h + path;
       const ts = Date.now();
-      // Hanya header yang diizinkan CORS API mobile; header lain
-      // (x-client-status dll) membuat preflight gagal di browser.
       const headers = {
         Accept: accept,
         'Content-Type': contentType,
         'x-client-token': xClientToken(ts),
         'x-tr-signature': xTrSignature(method, accept, contentType, url, body, ts),
         'x-client-info': CLIENT_INFO,
+        'x-client-status': '0',
+        'x-play-mode': '2',
+        'x-client-build': '1790144723381916466.632cf3fe507b339bc757f117f85b4c4a',
         ...(!bootstrap && mobileBearer
           ? { Authorization: `Bearer ${mobileBearer}` } : {}),
       };
@@ -218,12 +225,16 @@ window.MovieBoxClient = (() => {
       if (response.status === 200 && root) {
         if (root.data && root.data.token) mobileBearer = String(root.data.token);
         mobileHost = h;
+        const d = root.data || {};
+        const n = (d.streams || d.list || []).length;
+        diag.push(`${diagName(path)}@${h.split('//')[1].split('.')[0]}:${root.code}/${n}`);
         return root;
       }
       lastError = root ? `${root.code || response.status} ${root.message || ''}`
         : `HTTP ${response.status}`;
       if (/not available in current region/i.test(lastError)) break;
     }
+    diag.push(`${diagName(path)}:GAGAL ${String(lastError).slice(0, 60)}`);
     throw new Error(`MovieBox mobile: ${lastError}`);
   }
   const mobileData = async (path, options) => {
@@ -307,7 +318,9 @@ window.MovieBoxClient = (() => {
       return true;
     };
     // 1. API mobile langsung dari browser pengguna (IP wilayah diterima).
+    diag = [];
     await mobileSources(wanted, se, ep, add).catch(() => null);
+    diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
     // 2. Server (MovieBoxWeb + header signCookie lewat proksi).
     if (!out.length) {
       try {
@@ -317,6 +330,7 @@ window.MovieBoxClient = (() => {
           , { signal: AbortSignal.timeout(30000) }).then((r) => r.json());
         for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
       } catch { /* lanjut H5 */ }
+      diag.push(`server:${out.length}`);
     }
     // 3. API web H5 lama.
     if (!out.length) {
@@ -331,12 +345,14 @@ window.MovieBoxClient = (() => {
         }
       }
     }
+    diag.push(`akhir:${out.length}`);
+    window.MovieBoxClient.lastDiag = diag.join(' · ').slice(0, 400);
     // Laporkan sumber browser ke server supaya ikut tercatat di log.
     fetch('/api/movie/sources-log', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sources: out.map((x) => ({
         label: x.label, codec: x.codec, quality: x.quality, via: x.origin || 'browser',
-      })) }),
+      })), diag: window.MovieBoxClient.lastDiag }),
     }).catch(() => {});
     const rank = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);
     const h264 = (s) => (/h264|avc/i.test(s.codec) ? 0 : 1);
