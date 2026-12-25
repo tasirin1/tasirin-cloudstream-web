@@ -480,6 +480,12 @@ async function openDetail(item) {
         : s.origin === 'server'
           ? [{ ...s, via: 'proksi' }]
           : [{ ...s, via: 'langsung' }, { ...s, via: 'proksi', proxyPending: true }]);
+      // Jalur terbukti jalan: DASH hevc lewat proksi (signCookie) paling
+      // atas; mp4 resource langsung sering ditolak CDN, taruh sesudahnya.
+      const extOf = (s) => String(s.url || '').toLowerCase().split('?')[0].split('.').pop();
+      const pathRank = (s) => (extOf(s) === 'mpd' && s.via === 'proksi' ? 0
+        : extOf(s) === 'mpd' ? 2 : s.via === 'langsung' ? 1 : 3);
+      data.sources.sort((a, b) => pathRank(a) - pathRank(b));
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
