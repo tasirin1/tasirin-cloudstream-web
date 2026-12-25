@@ -297,7 +297,7 @@ async function applyState(state) {
     } catch { /* cadangan: URL kiriman host apa adanya */ }
     if (seq !== applySeq) return;
   }
-  loadVideo(state.url);
+  loadVideo(state.url, (state.meta && (state.meta.ext || state.meta.kind)) || '');
   currentTitle = state.title || '';
   $('now-playing').textContent = state.by
     ? `Diputar ${state.by}: ${state.title || state.url}`
@@ -572,7 +572,9 @@ async function openDetail(item) {
             title: `${detail.title} ${label} [${source.label}]`,
             meta: { id: detail.id, detailPath: detail.detailPath, se, ep,
               label: source.label, quality: source.quality,
-              kind: source.kind || '', mode: source.via },
+              kind: source.kind || '', mode: source.via,
+              ext: source.ext || String(source.url || '').toLowerCase()
+                .split('?')[0].split('.').pop() },
           });
           syncUrl();
         };
