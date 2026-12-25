@@ -294,7 +294,8 @@ window.MovieBoxClient = (() => {
           const qualities = String(stream.resolutions || '').split(',')
             .map((q) => parseInt(q, 10)).filter((q) => q > 0);
           for (const quality of qualities.length ? qualities : [0]) {
-            if (add(stream.url, quality, dub.label, stream.codecName || '')) {
+            if (add(stream.url, quality, dub.label, stream.codecName || '',
+              stream.signCookie ? { signCookie: stream.signCookie } : null)) {
               found++;
               if (/h264|avc/i.test(stream.codecName || '')) h264++;
             }
@@ -331,12 +332,13 @@ window.MovieBoxClient = (() => {
 
     const out = [];
     const seen = new Set();
-    const add = (url, quality, label, codec) => {
+    const add = (url, quality, label, codec, headers) => {
       if (!playable(url)) return false;
       const key = `${url}|${quality}|${label}`;
       if (seen.has(key)) return false;
       seen.add(key);
-      out.push({ url, quality, label, codec: codec || '', origin: 'browser' });
+      out.push({ url, quality, label, codec: codec || '', origin: 'browser',
+        headers: headers || null });
       return true;
     };
     // 1. API mobile langsung dari browser pengguna (IP wilayah diterima).

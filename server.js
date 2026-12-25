@@ -466,6 +466,27 @@ function createAppServer(options = {}) {
     };
   }));
 
+  // Browser mendaftarkan URL sumbernya supaya bisa diproksi server:
+  // header signCookie bisa dipasang dan status CDN tercatat di log.
+  app.post('/api/movie/register-source', express.json({ limit: '16kb' }), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const url = cleanText(body.url, 2000);
+    if (!isHttpUrl(url) || isPrivateHost(hostOf(url))) {
+      logEvent('register-source', { ok: false, host: hostOf(url) });
+      res.status(400).json({ error: 'URL tidak diizinkan' });
+      return;
+    }
+    const headers = {};
+    const signCookie = cleanText(body.signCookie, 1000);
+    if (signCookie) headers.Cookie = signCookie;
+    logEvent('register-source', {
+      ok: true, host: hostOf(url),
+      ext: url.toLowerCase().split('?')[0].split('.').pop().slice(0, 10),
+      signCookie: Boolean(signCookie),
+    });
+    res.json({ url: registerStream(url, headers) });
+  });
+
   app.get('/api/stream/:id', async (req, res) => {
     const entry = streamRegistry.get(req.params.id);
     const range = req.headers.range || '';

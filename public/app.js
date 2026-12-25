@@ -471,15 +471,32 @@ async function openDetail(item) {
       // tetap ada sebagai cadangan manual buat sumber server.
       data.sources = data.sources.flatMap((s) => s.directUrl
         ? [{ ...s, url: s.directUrl, via: 'langsung' }, { ...s, via: 'proksi' }]
-        : [{ ...s, via: s.origin === 'server' ? 'proksi' : 'langsung' }]);
+        : s.origin === 'server'
+          ? [{ ...s, via: 'proksi' }]
+          : [{ ...s, via: 'langsung' }, { ...s, via: 'proksi', proxyPending: true }]);
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
       list.className = 'sources';
-      const attempt = (index) => {
+      const attempt = async (index) => {
         const seq = ++applySeq;
         if (attemptCleanup) attemptCleanup();
-        const source = data.sources[index];
+        let source = data.sources[index];
+        if (source && source.proxyPending) {
+          // Daftarkan URL browser ke proksi server (signCookie ikut).
+          try {
+            const data2 = await fetch('/api/movie/register-source', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: source.url,
+                signCookie: (source.headers || {}).signCookie || '' }),
+            }).then((r) => r.json());
+            if (!data2.url) throw new Error(data2.error || 'gagal daftar proksi');
+            source = { ...source, url: data2.url, proxyPending: false };
+          } catch (err) {
+            $('now-playing').textContent = `Proksi gagal: ${err.message}`;
+            return;
+          }
+        }
         if (!source) {
           $('now-playing').textContent = 'Semua sumber gagal diputar di browser ini.';
           return;
