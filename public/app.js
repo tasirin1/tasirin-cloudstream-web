@@ -105,6 +105,19 @@ let joining = false;
 let reconnects = 0;
 let joinedOnce = false;
 let roomToken = '';
+let resumeKey = '';
+let resumeSavedAt = 0;
+player.addEventListener('timeupdate', () => {
+  if (!resumeKey || Date.now() - resumeSavedAt < 5000) return;
+  resumeSavedAt = Date.now();
+  const pos = player.currentTime || 0;
+  const dur = player.duration || 0;
+  if (pos > 10 && (!dur || pos < dur - 30)) {
+    localStorage.setItem(resumeKey, String(Math.floor(pos)));
+  } else if (dur && pos >= dur - 30) {
+    localStorage.removeItem(resumeKey);
+  }
+});
 const roomHeaders = () => ({ 'Content-Type': 'application/json',
   'x-room-token': roomToken });
 function joinRoom() {
@@ -624,7 +637,10 @@ async function openDetail(item) {
       const extOf = (s) => String(s.url || '').toLowerCase().split('?')[0].split('.').pop();
       const pathRank = (s) => (extOf(s) === 'mpd' && s.via === 'proksi' ? 0
         : extOf(s) === 'mpd' ? 2 : s.via === 'langsung' ? 1 : 3);
-      data.sources.sort((a, b) => pathRank(a) - pathRank(b));
+      const qualityRank = (s) => (s.quality === 720 ? 0
+        : s.quality === 480 ? 1 : s.quality === 1080 ? 2 : 3);
+      data.sources.sort((a, b) => pathRank(a) - pathRank(b) ||
+        qualityRank(a) - qualityRank(b));
       // mp4 resource terikat IP browser dan ditolak CDN (428) lewat
       // proksi maupun langsung; bila ada DASH, sembunyikan supaya
       // tidak ada klik yang menembak CDN dengan permintaan pasti gagal.
@@ -673,6 +689,8 @@ async function openDetail(item) {
           $('now-playing').textContent = 'Semua sumber gagal diputar di browser ini.';
           return;
         }
+        resumeKey = `resume:${activeProviderId}:${detail.detailPath}:${se}:${ep}`;
+        const resumeAt = Number(localStorage.getItem(resumeKey)) || 0;
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
         currentUrl = null;
@@ -716,6 +734,11 @@ async function openDetail(item) {
         const onReady = () => {
           if (seq !== applySeq) return;
           cleanup();
+          if (resumeAt > 10 && player.duration && resumeAt < player.duration - 30) {
+            player.currentTime = resumeAt;
+            $('now-playing').textContent =
+              `Dilanjut dari ${Math.floor(resumeAt / 60)}:${String(resumeAt % 60).padStart(2, '0')} — ${currentTitle}`;
+          }
           reportPlay(true);
           document.body.classList.add('playing');
           const syncUrl = () => sendSync('url', {
