@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const providers = require('./providers');
-const { ProxyAgent, Agent } = require('undici');
+const { ProxyAgent } = require('undici');
 const warpDispatcher = process.env.WARP_PROXY ? new ProxyAgent(process.env.WARP_PROXY) : undefined;
 const VERSION = require('./package.json').version;
 const STARTED_AT = Date.now();
@@ -75,23 +75,6 @@ function isPrivateHost(hostname) {
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
     /^\d+$/.test(host);
 }
-
-// Dispatcher dengan lookup tervalidasi: IP yang dicek adalah IP yang
-// dipakai koneksi, menutup celah DNS rebinding TOCTOU.
-const publicAgent = new Agent({
-  connect: {
-    lookup(hostname, options, callback) {
-      dns.lookup(hostname, { all: true, verbatim: true }).then((records) => {
-        if (!records.length || records.some((r) => isPrivateHost(r.address))) {
-          callback(new Error('host tidak diizinkan'));
-          return;
-        }
-        if (options && options.all) callback(null, records);
-        else callback(null, records[0].address, records[0].family);
-      }, callback);
-    },
-  },
-});
 
 async function assertPublicHost(hostname) {
   if (isPrivateHost(hostname)) throw new Error('host tidak diizinkan');
@@ -557,7 +540,7 @@ function createAppServer(options = {}) {
       try {
         res = await fetch(current, { ...options, headers, redirect: 'manual',
           signal: controller.signal,
-          dispatcher: warpDispatcher || publicAgent });
+          ...(warpDispatcher ? { dispatcher: warpDispatcher } : {}) });
       } finally {
         // Timeout hanya untuk header; body stream boleh berjalan lama.
         clearTimeout(timer);
@@ -730,7 +713,7 @@ function createAppServer(options = {}) {
           attempt: n, status: 0, host: hostOf(entry.url), contentType: '',
           headersSent: describeHeaders(sentHeaders), range, redirects: [],
           durationMs: Date.now() - started,
-          error: String(err.message || err).slice(0, 500),
+          error: String((err.cause && err.cause.message) || err.message || err).slice(0, 500),
         });
         throw err;
       }
