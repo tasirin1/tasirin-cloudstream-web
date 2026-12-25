@@ -26,6 +26,17 @@ CloudStream versi web (MVP): nonton bareng dalam **room** yang tersinkron.
 > dijalankan di browser. Menu film memakai API web MovieBox (provider bawaan);
 > katalog repository tetap menampilkan provider dari env.
 
+## Arsitektur provider
+
+Meniru CloudStream: tiap sumber adalah **provider** dengan antarmuka sama
+(`sections/home/search/detail/loadLinks`), terdaftar di `providers/index.js`
+(server) dan `public/provider-registry.js` (browser). Rute API-nya
+`/api/providers` dan `/api/provider/<id>/...`; `/api/movie/*` tetap alias
+provider bawaan. Menambah sumber baru = buat `providers/<nama>.js` +
+provider klien bila sumbernya harus diambil dari browser pengguna, lalu
+daftarkan. Provider bawaan: MovieBox (`providers/moviebox.js` +
+`public/moviebox-client.js`, subtitle `extCaptions` ikut dibawa).
+
 ## Menjalankan lokal
 
 ```bash

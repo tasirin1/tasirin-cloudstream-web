@@ -219,3 +219,15 @@ test('sumber manual dan cooldown 429 terkunci', () => {
   const server = fs.readFileSync('server.js', 'utf8');
   assert.ok(server.includes('cdnCooldownUntil'), 'cooldown hilang');
 });
+
+test('registry provider: MovieBox terdaftar dengan antarmuka CloudStream', () => {
+  const providers = require('../providers');
+  assert.deepEqual(providers.list().map((p) => p.id), ['moviebox']);
+  const provider = providers.get('moviebox');
+  for (const fn of ['sections', 'home', 'search', 'detail', 'loadLinks']) {
+    assert.equal(typeof provider[fn], 'function', fn);
+  }
+  assert.ok(provider.sections().length > 0);
+  assert.equal(providers.get('tidak-ada'), null);
+  assert.throws(() => providers.register({ id: 'x', name: 'X' }), /tidak punya/);
+});

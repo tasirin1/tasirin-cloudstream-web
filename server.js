@@ -5,7 +5,7 @@ const path = require('path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
-const moviebox = require('./moviebox');
+const providers = require('./providers');
 const { ProxyAgent } = require('undici');
 const warpDispatcher = process.env.WARP_PROXY ? new ProxyAgent(process.env.WARP_PROXY) : undefined;
 const VERSION = require('./package.json').version;
@@ -362,31 +362,49 @@ function createAppServer(options = {}) {
     }
   };
 
-  app.get('/api/movie/client-token', (req, res) => {
-    res.json({ token: moviebox.clientToken() });
+  // Rute provider ala CloudStream; /api/movie/* tetap sebagai alias
+  // provider bawaan supaya klien lama tidak putus.
+  const providerOf = (req) => {
+    const provider = req.params.provider
+      ? providers.get(req.params.provider) : providers.defaultProvider();
+    if (!provider) throw new Error('provider tidak dikenal');
+    return provider;
+  };
+  app.get('/api/providers', (req, res) => {
+    res.json({ providers: providers.list() });
   });
-  app.get('/api/movie/sections', (req, res) => {
-    res.json({ sections: moviebox.SECTIONS.map(([key, name]) => ({ key, name })) });
-  });
-  app.get('/api/movie/home', movieRoute((req) => {
-    const section = cleanText(req.query.section, 80) || moviebox.SECTIONS[0][0];
+  app.get(['/api/movie/client-token', '/api/provider/:provider/client-token'],
+    (req, res) => {
+      const provider = providerOf(req);
+      res.json({ token: provider.clientToken ? provider.clientToken() : '' });
+    });
+  app.get(['/api/movie/sections', '/api/provider/:provider/sections'],
+    (req, res) => {
+      res.json({ sections: providerOf(req).sections() });
+    });
+  app.get(['/api/movie/home', '/api/provider/:provider/home'], movieRoute((req) => {
+    const provider = providerOf(req);
+    const section = cleanText(req.query.section, 80) || provider.sections()[0].key;
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
-    return cached(`home:${section}:${page}`, 5 * 60 * 1000, async () => ({
-      items: await moviebox.home(section, page),
+    return cached(`${provider.id}:home:${section}:${page}`, 5 * 60 * 1000, async () => ({
+      items: await provider.home(section, page),
     }));
   }));
-  app.get('/api/movie/search', movieRoute((req) => {
+  app.get(['/api/movie/search', '/api/provider/:provider/search'], movieRoute((req) => {
+    const provider = providerOf(req);
     const q = cleanText(req.query.q, 100);
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     if (!q) return { items: [] };
-    return cached(`search:${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
-      items: await moviebox.search(q, page),
+    return cached(`${provider.id}:search:${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
+      items: await provider.search(q, page),
     }));
   }));
-  app.get('/api/movie/detail', movieRoute((req) => {
+  app.get(['/api/movie/detail', '/api/provider/:provider/detail'], movieRoute((req) => {
+    const provider = providerOf(req);
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     if (!detailPath) throw new Error('detailPath kosong');
-    return cached(`detail:${detailPath}`, 10 * 60 * 1000, () => moviebox.detail(detailPath));
+    return cached(`${provider.id}:detail:${detailPath}`, 10 * 60 * 1000,
+      () => provider.detail(detailPath));
   }));
 
   // Sumber video didaftarkan server lalu diproksi, supaya header yang
@@ -428,7 +446,9 @@ function createAppServer(options = {}) {
 
   const sourceHits = new Map();
   let cdnCooldownUntil = 0;
-  app.get('/api/movie/sources', movieRoute(async (req) => {
+  app.get(['/api/movie/sources', '/api/provider/:provider/sources'],
+    movieRoute(async (req) => {
+    const provider = providerOf(req);
     const ip = req.ip || 'unknown';
     const now = Date.now();
     const hits = (sourceHits.get(ip) || []).filter((at) => now - at < 60000);
@@ -447,9 +467,9 @@ function createAppServer(options = {}) {
     const fresh = req.query.fresh === '1';
     let fromCache = true;
     const sources = fresh
-      ? await moviebox.sources(id, detailPath, se, ep)
-      : await cached(`sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
-        async () => { fromCache = false; return moviebox.sources(id, detailPath, se, ep); });
+      ? await provider.loadLinks(id, detailPath, se, ep)
+      : await cached(`${provider.id}:sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
+        async () => { fromCache = false; return provider.loadLinks(id, detailPath, se, ep); });
     if (fresh) fromCache = false;
     noteSources('server', sources, { id, detailPath, se, ep, cached: fromCache, fresh });
     return {

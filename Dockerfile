@@ -9,6 +9,7 @@ RUN apk add --no-cache curl ca-certificates \
  && tar -xzf /tmp/wireproxy.tar.gz -C /usr/local/bin wireproxy \
  && chmod +x /usr/local/bin/wgcf /usr/local/bin/wireproxy && rm /tmp/wireproxy.tar.gz
 COPY server.js moviebox.js start.sh ./
+COPY providers ./providers
 COPY public ./public
 USER node
 EXPOSE 8080

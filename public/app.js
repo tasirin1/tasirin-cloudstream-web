@@ -1,6 +1,9 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+// Provider aktif ala CloudStream; MovieBoxClient alias lama.
+const activeProvider = () => (window.Providers && window.Providers.active())
+  || window.MovieBoxClient;
 const safeStorage = {
   get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* abaikan */ } },
@@ -322,9 +325,9 @@ async function applyState(state) {
   // (fresh, URL bertanda tangan/IP peminta tidak dibagi). Sumber
   // browser dan directUrl server masuk mode ini; proksi server tidak.
   if (state.meta && state.meta.detailPath && state.meta.mode === 'langsung' &&
-      window.MovieBoxClient) {
+      activeProvider()) {
     try {
-      const own = await window.MovieBoxClient.sources(
+      const own = await activeProvider().sources(
         state.meta.id, state.meta.detailPath, state.meta.se, state.meta.ep, true);
       const match = own.find((x) => x.label === state.meta.label &&
         x.quality === state.meta.quality && (x.directUrl || x.url)) ||
@@ -377,7 +380,7 @@ $('detail-back').addEventListener('click', () => showView('browse'));
 
 async function loadSections() {
   try {
-    const data = await fetch('/api/movie/sections').then((r) => r.json());
+    const data = await fetch('/api/provider/moviebox/sections').then((r) => r.json());
     const box = $('sections');
     box.innerHTML = '';
     data.sections.forEach((section, index) => {
@@ -417,8 +420,8 @@ async function loadBrowse(append) {
   if (!append) $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>';
   const page = append ? browseMode.page + 1 : browseMode.page;
   const url = browseMode.kind === 'search'
-    ? `/api/movie/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
-    : `/api/movie/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
+    ? `/api/provider/moviebox/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
+    : `/api/provider/moviebox/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
   try {
     const data = await fetch(url).then((r) => r.json());
     if (seq !== browseSeq) return;
@@ -466,7 +469,7 @@ async function openDetail(item) {
   body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
   let detail;
   try {
-    detail = await fetch(`/api/movie/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
+    detail = await fetch(`/api/provider/moviebox/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
       .then((r) => r.json());
     if (seq !== detailSeq) return;
     if (detail.error) throw new Error(detail.error);
@@ -502,14 +505,14 @@ async function openDetail(item) {
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
     sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
-      const data = { sources: await window.MovieBoxClient.sources(
+      const data = { sources: await activeProvider().sources(
         detail.id, detail.detailPath, se, ep) };
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
       if (!data.sources.length) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>' +
-          (window.MovieBoxClient.lastDiag
-            ? `<p class="muted">${window.MovieBoxClient.lastDiag}</p>` : '');
+          (activeProvider().lastDiag
+            ? `<p class="muted">${activeProvider().lastDiag}</p>` : '');
         return;
       }
       // Langsung dulu buat sumber browser/directUrl server, proksi
@@ -525,7 +528,7 @@ async function openDetail(item) {
       const pathRank = (s) => (extOf(s) === 'mpd' && s.via === 'proksi' ? 0
         : extOf(s) === 'mpd' ? 2 : s.via === 'langsung' ? 1 : 3);
       data.sources.sort((a, b) => pathRank(a) - pathRank(b));
-      const captions = (window.MovieBoxClient.lastCaptions || []).slice()
+      const captions = (activeProvider().lastCaptions || []).slice()
         .sort((a, b) => (/indo/i.test(b.lang) ? 1 : 0) - (/indo/i.test(a.lang) ? 1 : 0));
       const sel = $('subtitle-select');
       sel.innerHTML = '<option value="">Mati</option>' + captions.map((c) =>

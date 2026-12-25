@@ -13,7 +13,7 @@ window.MovieBoxClient = (() => {
   let host = HOSTS[0];
 
   async function clientToken() {
-    const data = await fetch('/api/movie/client-token', { signal: AbortSignal.timeout(8000) }).then((r) => r.json());
+    const data = await fetch('/api/provider/moviebox/client-token', { signal: AbortSignal.timeout(8000) }).then((r) => r.json());
     return data.token;
   }
 
@@ -375,7 +375,7 @@ window.MovieBoxClient = (() => {
     if (!out.length) {
       try {
         const data = await fetch(
-          `/api/movie/sources?id=${encodeURIComponent(id)}` +
+          `/api/provider/moviebox/sources?id=${encodeURIComponent(id)}` +
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
           , { signal: AbortSignal.timeout(30000) }).then((r) => r.json());
         for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
@@ -427,5 +427,8 @@ window.MovieBoxClient = (() => {
     return out;
   }
 
-  return { sources, _test: { md5Hex, xClientToken, xTrSignature } };
+  const provider = { id: 'moviebox', name: 'MovieBox', sources,
+    _test: { md5Hex, xClientToken, xTrSignature } };
+  if (window.Providers) window.Providers.register(provider);
+  return provider;
 })();
