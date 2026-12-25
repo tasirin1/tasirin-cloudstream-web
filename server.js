@@ -299,6 +299,7 @@ function createAppServer(options = {}) {
       title: cleanText(body.title, 120),
       probe: cleanText(body.probe, 200),
       error: cleanText(body.error, 200),
+      support: cleanText(body.support, 60),
     });
     res.json({ ok: true });
   });

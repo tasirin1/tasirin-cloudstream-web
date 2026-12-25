@@ -6,7 +6,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin Streaming</title>
-<link rel="stylesheet" href="/style.css?v=0.20.6">
+<link rel="stylesheet" href="/style.css?v=0.20.7">
 <style>
 .layout,.stage,#browse-view,#detail-view,#catalog-view,.sections,.menu,#movie-grid{min-width:0!important;max-width:100%!important}
 #movie-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:.55rem}
@@ -53,7 +53,7 @@
   <section class="layout">
     <div class="stage">
       <div id="player-box" class="hidden">
-        <div class="player-wrap"><video id="player" controls playsinline></video><div id="danmaku" aria-hidden="true"></div></div>
+        <div class="player-wrap"><video id="player" controls playsinline referrerpolicy="no-referrer"></video><div id="danmaku" aria-hidden="true"></div></div>
         <p id="now-playing" class="muted"></p>
         <div class="row">
           <button id="sync-play" type="button" class="primary hidden">▶ Ketuk buat sinkron</button>
@@ -93,7 +93,8 @@
 <button id="chat-toggle" type="button" class="hidden">💬 Chat</button>
 
 <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-<script src="/moviebox-client.js?v=0.20.6"></script>
-<script src="/app.js?v=0.20.6"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
+<script src="/moviebox-client.js?v=0.20.7"></script>
+<script src="/app.js?v=0.20.7"></script>
 </body>
 </html>

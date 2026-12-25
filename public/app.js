@@ -15,6 +15,7 @@ let myName = '';
 let unreadChat = 0;
 let roomCode = '';
 let hls = null;
+let dash = null;
 let applyingRemote = false;
 let currentUrl = '';
 let currentTitle = '';
@@ -243,10 +244,15 @@ function loadVideo(url) {
   if (url === currentUrl) return;
   currentUrl = url;
   if (hls) { hls.destroy(); hls = null; }
+  if (dash) { dash.reset(); dash = null; }
   if (/\.m3u8($|\?)/i.test(url) && window.Hls && Hls.isSupported()) {
     hls = new Hls();
     hls.loadSource(url);
     hls.attachMedia(player);
+  } else if (/\.mpd($|\?)/i.test(url) && window.dashjs) {
+    // DASH (sumber hevc MovieBox): dash.js + MSE browser.
+    dash = dashjs.MediaPlayer().create();
+    dash.initialize(player, url, true);
   } else {
     player.src = url;
   }
@@ -519,6 +525,10 @@ async function openDetail(item) {
               ext: String(source.url || '').toLowerCase().split('?')[0].split('.').pop(),
               via: source.via || '', origin: source.origin || '',
               title: `${detail.title} ${label}`, probe, error,
+              support: ['video/mp4; codecs="avc1.42E01E"',
+                'video/mp4; codecs="hvc1.1.6.L93.B0"',
+                'video/mp4; codecs="hev1.1.6.L93.B0"']
+                .map((m) => player.canPlayType(m) || '-').join('/'),
             }),
           }).catch(() => {});
         };
