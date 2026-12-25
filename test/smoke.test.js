@@ -137,7 +137,7 @@ test('mode langsung: hanya Pixeldrain/Filedon, Blogger proksi', () => {
   assert.ok(app.includes("sendSync('anchor')"), 'heartbeat anchor hilang');
   assert.ok(app.includes('ep, true)'), 'resolve fresh per penonton hilang');
   const server = fs.readFileSync('server.js', 'utf8');
-  assert.ok(server.includes("req.query.fresh === '1'"), 'fresh resolve server hilang');
+  assert.ok(server.includes('selalu'), 'resolve segar server hilang');
 });
 
 test('moviebox-client: tanda tangan mobile sama dengan server', () => {

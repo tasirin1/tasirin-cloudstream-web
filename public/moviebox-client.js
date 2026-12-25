@@ -82,6 +82,12 @@ window.MovieBoxClient = (() => {
 
   function playable(url) {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+    try {
+      const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '');
+      if (host === 'localhost' || host.endsWith('.local') ||
+          /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host) ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host === '::1') return false;
+    } catch { return false; }
     const u = url.toLowerCase();
     return !u.includes('placeholder') && !u.includes('anti_piracy') &&
       !u.includes('antipiracy') && !u.includes('/ad/') &&
@@ -337,7 +343,15 @@ window.MovieBoxClient = (() => {
     }
   }
 
-  async function sources(id, detailPath, se = 0, ep = 0) {
+  let sourcesQueue = Promise.resolve();
+  function sources(id, detailPath, se = 0, ep = 0) {
+    // Serial: state diag/caption/token bersama tidak saling menimpa.
+    const run = sourcesQueue.then(() => sourcesInner(id, detailPath, se, ep));
+    sourcesQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function sourcesInner(id, detailPath, se = 0, ep = 0) {
     const subject = await detail(detailPath).catch(() => ({}));
     const dubs = (subject.dubs || []).filter(Boolean).map((d) => ({
       id: String(d.subjectId || ''),
@@ -402,7 +416,8 @@ window.MovieBoxClient = (() => {
     window.MovieBoxClient.lastDiag = diag.join(' · ').slice(0, 400);
     // Laporkan sumber browser ke server supaya ikut tercatat di log.
     fetch('/api/movie/sources-log', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json',
+        'x-room-token': window.__roomToken || '' },
       body: JSON.stringify({ sources: out.map((x) => ({
         label: x.label, codec: x.codec, quality: x.quality, via: x.origin || 'browser',
         ext: String(x.url || '').toLowerCase().split('?')[0].split('.').pop(),
