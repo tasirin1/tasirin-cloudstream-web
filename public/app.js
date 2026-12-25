@@ -5,8 +5,19 @@ const $ = (id) => document.getElementById(id);
 let activeProviderId = /^[a-z0-9_-]+$/i.test(localStorage.getItem('provider') || '')
   ? localStorage.getItem('provider') : 'moviebox';
 const activeProvider = () => (window.Providers
-  && (window.Providers.get(activeProviderId) || window.Providers.active()))
-  || window.MovieBoxClient;
+  && window.Providers.get(activeProviderId)) || null;
+function isPrivateUrl(value) {
+  try {
+    const host = new URL(value).hostname.toLowerCase().replace(/\.+$/, '');
+    return host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local') || host === '::1' || host === '::' ||
+      host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
+      host.startsWith('::ffff:') ||
+      /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host);
+  } catch { return true; }
+}
 const providerApi = () => `/api/provider/${activeProviderId}`;
 const safeStorage = {
   get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
@@ -150,10 +161,8 @@ function joinRoom() {
       renderMembers(msg.members);
       $('chat-log').innerHTML = '';
       msg.chat.forEach((m) => renderChat(m, true));
-      if (!joinedOnce) {
-        applyState(msg.state);
-        loadProviders().then(loadSections);
-      }
+      applyState(msg.state);
+      if (!joinedOnce) loadProviders().then(loadSections);
       joinedOnce = true;
       $('chat-toggle').classList.remove('hidden');
     } else if (msg.type === 'members') {
@@ -335,6 +344,7 @@ async function applyState(state) {
     player.load();
     currentUrl = '';
     currentTitle = '';
+    lastRemoteState = null;
     document.body.classList.remove('playing');
     $('player-box').classList.add('hidden');
     return;
@@ -383,6 +393,13 @@ async function applyState(state) {
       return;
     }
   }
+  playerErrorHandler = () => {
+    if (seq !== applySeq) return;
+    stopEngines();
+    document.body.classList.remove('playing');
+    $('now-playing').textContent =
+      'Sumber host gagal diputar di browser ini. Tunggu host ganti sumber.';
+  };
   loadVideo(state.url, (state.meta && (state.meta.ext || state.meta.kind)) || '');
   if (state.meta && state.meta.captionUrl) {
     applyCaption({ lang: state.meta.captionLang || '', url: state.meta.captionUrl });
@@ -516,7 +533,7 @@ function movieCard(item) {
   card.type = 'button';
   card.className = 'movie-card';
   const img = document.createElement('img');
-  img.src = item.poster;
+  img.src = isPrivateUrl(item.poster) ? '' : item.poster;
   img.alt = '';
   img.loading = 'lazy';
   const meta = document.createElement('div');
@@ -553,7 +570,7 @@ async function openDetail(item) {
   const head = document.createElement('div');
   head.className = 'detail-head';
   const img = document.createElement('img');
-  img.src = detail.poster;
+  img.src = isPrivateUrl(detail.poster) ? '' : detail.poster;
   img.alt = '';
   const info = document.createElement('div');
   const title = document.createElement('h2');
@@ -587,7 +604,7 @@ async function openDetail(item) {
       sourceBox.innerHTML = '';
       if (!data.sources.length) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
-        if (activeProvider().lastDiag) {
+        if (activeProvider() && activeProvider().lastDiag) {
           const diag = document.createElement('p');
           diag.className = 'muted';
           diag.textContent = activeProvider().lastDiag;
@@ -684,7 +701,9 @@ async function openDetail(item) {
           $('now-playing').textContent =
             'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
           // Probe sekali: bedakan codec tak didukung vs URL ditolak CDN.
-          fetch(url, { headers: { Range: 'bytes=0-2047' } })
+          (isPrivateUrl(url)
+            ? Promise.reject(new Error('host lokal ditolak'))
+            : fetch(url, { headers: { Range: 'bytes=0-2047' } }))
             .then(async (r) => {
               const buf = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
               const probe = `HTTP ${r.status} ${r.headers.get('content-type') || '?'} ${buf.byteLength}B`;

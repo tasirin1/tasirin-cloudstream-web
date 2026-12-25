@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const providers = require('./providers');
-const { ProxyAgent } = require('undici');
+const { ProxyAgent, Agent } = require('undici');
 const warpDispatcher = process.env.WARP_PROXY ? new ProxyAgent(process.env.WARP_PROXY) : undefined;
 const VERSION = require('./package.json').version;
 const STARTED_AT = Date.now();
@@ -67,7 +67,7 @@ function isPrivateHost(hostname) {
   const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '')
     .replace(/\.+$/, '');
   return host === 'localhost' || host.endsWith('.localhost') ||
-    host.endsWith('.local') || host === '::1' ||
+    host.endsWith('.local') || host === '::1' || host === '::' ||
     host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') ||
     /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
@@ -75,6 +75,23 @@ function isPrivateHost(hostname) {
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
     /^\d+$/.test(host);
 }
+
+// Dispatcher dengan lookup tervalidasi: IP yang dicek adalah IP yang
+// dipakai koneksi, menutup celah DNS rebinding TOCTOU.
+const publicAgent = new Agent({
+  connect: {
+    lookup(hostname, options, callback) {
+      dns.lookup(hostname, { all: true, verbatim: true }).then((records) => {
+        if (!records.length || records.some((r) => isPrivateHost(r.address))) {
+          callback(new Error('host tidak diizinkan'));
+          return;
+        }
+        if (options && options.all) callback(null, records);
+        else callback(null, records[0].address, records[0].family);
+      }, callback);
+    },
+  },
+});
 
 async function assertPublicHost(hostname) {
   if (isPrivateHost(hostname)) throw new Error('host tidak diizinkan');
@@ -419,9 +436,17 @@ function createAppServer(options = {}) {
 
   // ---- MovieBox: menu kategori, pencarian, detail, sumber putar ----
   const movieCache = new Map();
+  const movieInFlight = new Map();
   async function cached(key, ttlMs, fn) {
     const hit = movieCache.get(key);
     if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+    if (movieInFlight.has(key)) return movieInFlight.get(key);
+    const promise = cachedInner(key, ttlMs, fn)
+      .finally(() => movieInFlight.delete(key));
+    movieInFlight.set(key, promise);
+    return promise;
+  }
+  async function cachedInner(key, ttlMs, fn) {
     const value = await fn();
     if (movieCache.size >= 300) {
       for (const [oldKey, old] of movieCache) {
@@ -466,7 +491,7 @@ function createAppServer(options = {}) {
     res.json({ providers: providers.list() });
   });
   app.get(['/api/movie/client-token', '/api/provider/:provider/client-token'],
-    (req, res) => {
+    rateLimit('movie', 300), (req, res) => {
       try {
         const provider = providerOf(req);
         res.json({ token: provider.clientToken ? provider.clientToken() : '' });
@@ -475,8 +500,8 @@ function createAppServer(options = {}) {
       }
     });
   app.get(['/api/movie/sections', '/api/provider/:provider/sections'],
-    movieRoute(async (req) => ({ sections: await providerOf(req).sections() })));
-  app.get(['/api/movie/home', '/api/provider/:provider/home'], movieRoute(async (req) => {
+    rateLimit('movie', 300), movieRoute(async (req) => ({ sections: await providerOf(req).sections() })));
+  app.get(['/api/movie/home', '/api/provider/:provider/home'], rateLimit('movie', 300), movieRoute(async (req) => {
     const provider = providerOf(req);
     const section = cleanText(req.query.section, 80) || (await provider.sections())[0].key;
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
@@ -484,7 +509,7 @@ function createAppServer(options = {}) {
       items: await provider.home(section, page),
     }));
   }));
-  app.get(['/api/movie/search', '/api/provider/:provider/search'], movieRoute((req) => {
+  app.get(['/api/movie/search', '/api/provider/:provider/search'], rateLimit('movie', 300), movieRoute((req) => {
     const provider = providerOf(req);
     const q = cleanText(req.query.q, 100);
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
@@ -493,7 +518,7 @@ function createAppServer(options = {}) {
       items: await provider.search(q, page),
     }));
   }));
-  app.get(['/api/movie/detail', '/api/provider/:provider/detail'], movieRoute((req) => {
+  app.get(['/api/movie/detail', '/api/provider/:provider/detail'], rateLimit('movie', 300), movieRoute((req) => {
     const provider = providerOf(req);
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     if (!detailPath) throw new Error('detailPath kosong');
@@ -526,7 +551,17 @@ function createAppServer(options = {}) {
       const target = new URL(current);
       if (!/^https?:$/.test(target.protocol)) throw new Error('host tidak diizinkan');
       await assertPublicHost(target.hostname);
-      const res = await fetch(current, { ...options, headers, redirect: 'manual', ...(warpDispatcher ? { dispatcher: warpDispatcher } : {}) });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      let res;
+      try {
+        res = await fetch(current, { ...options, headers, redirect: 'manual',
+          signal: controller.signal,
+          dispatcher: warpDispatcher || publicAgent });
+      } finally {
+        // Timeout hanya untuk header; body stream boleh berjalan lama.
+        clearTimeout(timer);
+      }
       if (![301, 302, 303, 307, 308].includes(res.status)) return { res, redirects };
       const location = res.headers.get('location');
       if (!location) return { res, redirects };
@@ -562,7 +597,7 @@ function createAppServer(options = {}) {
     noteSources('server', sourceList, { id, detailPath, se, ep, cached: fromCache, fresh });
     return {
       captions,
-      sources: sourceList.map((s) => {
+      sources: sourceList.slice(0, 100).map((s) => {
         const kind = sourceKind(s);
         const direct = directEligible(s);
         return {
@@ -582,12 +617,28 @@ function createAppServer(options = {}) {
 
   // Browser mendaftarkan URL sumbernya supaya bisa diproksi server:
   // header signCookie bisa dipasang dan status CDN tercatat di log.
+  // Host yang boleh diproksi: CDN provider bawaan + host provider
+  // custom + tambahan env PROXY_ALLOWED_HOSTS (pisah koma, akhiran
+  // domain). '*' membuka semua (tidak disarankan).
+  const proxyAllowedHosts = [
+    'hakunaymatata.com', 'aoneroom.com', 'inmoviebox.com',
+    ...(process.env.CUSTOM_PROVIDER_URL
+      ? [hostOf(process.env.CUSTOM_PROVIDER_URL)] : []),
+    ...String(process.env.PROXY_ALLOWED_HOSTS || '').split(',')
+      .map((s) => s.trim().toLowerCase()).filter(Boolean),
+  ];
+  const proxyHostAllowed = (hostname) => {
+    const host = String(hostname || '').toLowerCase().replace(/\.+$/, '');
+    return proxyAllowedHosts.some((allowed) => allowed === '*' ||
+      host === allowed || host.endsWith(`.${allowed}`));
+  };
   app.post('/api/movie/register-source', rateLimit('register', 120), requireRoomToken,
     express.json({ limit: '16kb' }), async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const url = String(body.url || '');
     if (url.length > 2000 || String(body.signCookie || '').length > 1000 ||
-        !isHttpUrl(url) || isPrivateHost(hostOf(url))) {
+        !isHttpUrl(url) || isPrivateHost(hostOf(url)) ||
+        !proxyHostAllowed(hostOf(url))) {
       logEvent('register-source', { ok: false, host: hostOf(url) });
       res.status(400).json({ error: 'URL tidak diizinkan' });
       return;
@@ -647,7 +698,6 @@ function createAppServer(options = {}) {
       try {
         const { res: upstream, redirects } = await fetchPublic(entry.url, {
           headers: sentHeaders,
-          signal: AbortSignal.timeout(120000),
         });
         const record = {
           attempt: n, status: upstream.status,
@@ -658,8 +708,20 @@ function createAppServer(options = {}) {
           headersSent: describeHeaders(sentHeaders),
           range, redirects, durationMs: Date.now() - started,
         };
-        if (!upstream.ok && upstream.status !== 206) {
-          record.bodySnippet = (await upstream.text().catch(() => '')).slice(0, 500);
+        if (!upstream.ok && upstream.status !== 206 && upstream.body) {
+          const reader = upstream.body.getReader();
+          const chunks = [];
+          let total = 0;
+          try {
+            while (total < 8192) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(Buffer.from(value));
+              total += value.length;
+            }
+          } catch { /* abaikan */ }
+          reader.cancel().catch(() => {});
+          record.bodySnippet = Buffer.concat(chunks).toString('utf8').slice(0, 500);
         }
         noteStream(record);
         return upstream;
@@ -738,7 +800,7 @@ function createAppServer(options = {}) {
       let text;
       try { text = await readLimited(2 * 1024 * 1024); }
       catch { res.status(502).type('text/plain').send('Playlist rusak.'); return; }
-      const rewritten = text.split('\n').map((line) => {
+      const rewritten = text.split('\n').slice(0, 2000).map((line) => {
         const trimmed = line.trim();
         if (!trimmed) return line;
         if (trimmed.startsWith('#')) {
@@ -827,7 +889,8 @@ function createAppServer(options = {}) {
         if (new URL(origin).host !== req.headers.host) { ws.close(); return; }
       } catch { ws.close(); return; }
     }
-    const wsIp = req.socket.remoteAddress || 'unknown';
+    const wsIp = String(req.headers['x-forwarded-for'] || '')
+      .split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
     ws.on('error', () => {});
     let joined = null;
     let lastChatAt = 0;
@@ -931,7 +994,7 @@ function createAppServer(options = {}) {
         const isHost = room.hostId === joined.id;
         // Ganti film hanya host, atau siapa pun bila room belum memutar
         // apa-apa (yang pertama memilih jadi host).
-        if (msg.action === 'url' && !isHost && room.state.url) return;
+        if (msg.action === 'url' && !isHost && (room.state.url || room.state.title)) return;
         if (msg.action !== 'url' && !isHost) return;
         if (msg.action === 'anchor' && now - lastSyncAt < 2000) return;
         if ((msg.action === 'play' || msg.action === 'pause') && now - lastSyncAt < 200) return;

@@ -53,6 +53,10 @@ API itu wajib menyediakan JSON: `GET /sections` → `{sections:[{key,name}]}`,
 `{id,title,poster,year,rating,description,type,detailPath,episodes:[{se,ep,name}]}`,
 `GET /sources?id=&detailPath=&se=&ep=` →
 `{sources:[{label,quality,codec,url,headers}],captions:[{lang,url}]}`.
+Host CDN yang boleh diproksi server dibatasi daftar putih
+(`hakunaymatata.com`, `aoneroom.com`, `inmoviebox.com`, host
+`CUSTOM_PROVIDER_URL`); tambah lewat env `PROXY_ALLOWED_HOSTS`
+(pisah koma, akhiran domain) bila CDN sumber custom berbeda.
 Sesudah env diisi dan redeploy, provider muncul di pemilih **Sumber**
 di aplikasi. `EXTENSION_REPOS` tetap hanya katalog plugin, bukan sumber putar.
 
