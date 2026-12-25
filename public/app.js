@@ -239,7 +239,7 @@ function sendSync(action, extra = {}) {
 }
 
 
-function loadVideo(url) {
+function loadVideo(url, extHint = '') {
   $('player-box').classList.remove('hidden');
   if (url === currentUrl) return;
   currentUrl = url;
@@ -249,7 +249,7 @@ function loadVideo(url) {
     hls = new Hls();
     hls.loadSource(url);
     hls.attachMedia(player);
-  } else if (/\.mpd($|\?)/i.test(url) && window.dashjs) {
+  } else if ((/\.mpd($|\?)/i.test(url) || extHint === 'mpd') && window.dashjs) {
     // DASH (sumber hevc MovieBox): dash.js + MSE browser.
     dash = dashjs.MediaPlayer().create();
     dash.initialize(player, url, true);
@@ -497,7 +497,8 @@ async function openDetail(item) {
                 signCookie: (source.headers || {}).signCookie || '' }),
             }).then((r) => r.json());
             if (!data2.url) throw new Error(data2.error || 'gagal daftar proksi');
-            source = { ...source, url: data2.url, proxyPending: false };
+            source = { ...source, url: data2.url, proxyPending: false,
+              ext: String(source.url || '').toLowerCase().split('?')[0].split('.').pop() };
           } catch (err) {
             $('now-playing').textContent = `Proksi gagal: ${err.message}`;
             return;
@@ -510,7 +511,7 @@ async function openDetail(item) {
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
         currentUrl = null;
-        loadVideo(url);
+        loadVideo(url, source.ext || '');
         player.play().catch(() => {});
         currentTitle = `${detail.title} ${label} [${source.label}]`;
         amHost = true;
@@ -522,7 +523,7 @@ async function openDetail(item) {
             body: JSON.stringify({
               ok, label: source.label, codec: source.codec || '',
               quality: source.quality || 0,
-              ext: String(source.url || '').toLowerCase().split('?')[0].split('.').pop(),
+              ext: source.ext || String(source.url || '').toLowerCase().split('?')[0].split('.').pop(),
               via: source.via || '', origin: source.origin || '',
               title: `${detail.title} ${label}`, probe, error,
               support: ['video/mp4; codecs="avc1.42E01E"',

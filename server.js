@@ -488,8 +488,20 @@ function createAppServer(options = {}) {
     res.json({ url: registerStream(url, headers) });
   });
 
-  app.get('/api/stream/:id', async (req, res) => {
-    const entry = streamRegistry.get(req.params.id);
+  const streamHandler = async (req, res) => {
+    const registered = streamRegistry.get(req.params.id);
+    // Segmen DASH/HLS relatif: /api/stream/<id>/<path segmen> diteruskan
+    // ke folder yang sama di CDN, host wajib sama dengan URL terdaftar.
+    let entry = registered;
+    const rest = req.params[0] || '';
+    if (registered && rest) {
+      try {
+        const target = new URL(rest, registered.url);
+        if (target.host === new URL(registered.url).host) {
+          entry = { ...registered, url: target.href };
+        } else entry = null;
+      } catch { entry = null; }
+    }
     const range = req.headers.range || '';
     if (!entry || entry.expires < Date.now()) {
       noteStream({ status: 404, host: '', range, error: 'sumber kedaluwarsa/tidak dikenal' });
@@ -557,7 +569,28 @@ function createAppServer(options = {}) {
       return;
     }
     const contentType = upstream.headers.get('content-type') || '';
+    const isDash = /dash\+xml/i.test(contentType) || /\.mpd($|\?)/i.test(entry.url);
     const isPlaylist = /mpegurl/i.test(contentType) || /\.m3u8($|\?)/i.test(entry.url);
+    if (isDash && upstream.ok) {
+      let text;
+      try { text = (await upstream.text()).slice(0, 2 * 1024 * 1024); }
+      catch { res.status(502).type('text/plain').send('Manifest rusak.'); return; }
+      // Arahkan segmen relatif ke proksi ini; template absolut dipotong
+      // jadi nama berkasnya saja supaya $Number$ tetap bekerja.
+      const base = `/api/stream/${req.params.id}/`;
+      let rewritten = text
+        .replace(/<BaseURL>[^<]*<\/BaseURL>/g, `<BaseURL>${base}</BaseURL>`)
+        .replace(/(media|initialization|sourceURL)="https?:\/\/[^"]*\/([^"/]+)"/g,
+          (m, attr, file) => `${attr}="${base}${file}"`);
+      if (!/<BaseURL>/.test(rewritten)) {
+        rewritten = rewritten.replace(/(<MPD[^>]*>)/, `$1<BaseURL>${base}</BaseURL>`);
+      }
+      logEvent('dash-manifest', { host: hostOf(entry.url), bytes: text.length });
+      res.status(200);
+      res.setHeader('Content-Type', 'application/dash+xml');
+      res.send(rewritten);
+      return;
+    }
     res.status(upstream.status);
     if (isPlaylist && upstream.ok) {
       let text;
@@ -602,7 +635,9 @@ function createAppServer(options = {}) {
       host: hostOf(entry.url), bytes, durationMs: Date.now() - streamStarted,
     });
     res.end();
-  });
+  };
+  app.get('/api/stream/:id', streamHandler);
+  app.get('/api/stream/:id/*', streamHandler);
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
