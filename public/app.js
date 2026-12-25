@@ -19,6 +19,37 @@ let applyingRemote = false;
 let currentUrl = '';
 let currentTitle = '';
 let amHost = false;
+let myId = '';
+let hostId = '';
+// Offset jam klien->server dari ping/pong (sampel RTT terkecil).
+let clockOffsetMs = 0;
+let bestRttMs = Infinity;
+function serverNow() { return Date.now() + clockOffsetMs; }
+function targetPosition(state) {
+  if (!state) return 0;
+  if (!state.playing || !state.serverTime) return state.position || 0;
+  return (state.position || 0) +
+    Math.max(0, (serverNow() - state.serverTime) / 1000);
+}
+// Koreksi drift: >2 detik seek, 0,3-2 detik playbackRate halus,
+// di bawah 0,3 detik kecepatan normal.
+function correctDrift(state, allowSeek = true) {
+  if (!state || player.readyState < 1) return;
+  const drift = targetPosition(state) - (player.currentTime || 0);
+  if (allowSeek && Math.abs(drift) > 2) {
+    player.currentTime = targetPosition(state);
+    player.playbackRate = 1;
+  } else if (state.playing && Math.abs(drift) > 0.3) {
+    player.playbackRate = drift > 0 ? 1.05 : 0.95;
+  } else {
+    player.playbackRate = 1;
+  }
+}
+function sendPing() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'ping', t0: Date.now() }));
+  }
+}
 let applySeq = 0;
 let browseSeq = 0;
 let detailSeq = 0;
@@ -86,8 +117,19 @@ function joinRoom() {
       }
       reconnects = 99;
       socket.close();
+    } else if (msg.type === 'pong') {
+      const t1 = Date.now();
+      const rtt = t1 - msg.t0;
+      if (rtt >= 0 && rtt < bestRttMs) {
+        bestRttMs = rtt;
+        clockOffsetMs = msg.serverTime - (msg.t0 + t1) / 2;
+      }
     } else if (msg.type === 'joined') {
       reconnects = 0;
+      myId = msg.id || '';
+      hostId = msg.hostId || '';
+      bestRttMs = Infinity;
+      sendPing();
       loginScreen.classList.add('hidden');
       appScreen.classList.remove('hidden');
       $('room-code').textContent = msg.room;
@@ -103,9 +145,16 @@ function joinRoom() {
       $('chat-toggle').classList.remove('hidden');
     } else if (msg.type === 'members') {
       renderMembers(msg.members);
+      if (msg.hostId) {
+        hostId = msg.hostId;
+        // Host lama keluar: yang dipromosikan meneruskan heartbeat.
+        if (hostId === myId && currentUrl) amHost = true;
+        else if (hostId !== myId) amHost = false;
+      }
     } else if (msg.type === 'chat') {
       renderChat(msg.message);
     } else if (msg.type === 'sync') {
+      if (msg.hostId) hostId = msg.hostId;
       applyState(msg.state);
     }
   });
@@ -182,7 +231,10 @@ $('chat-form').addEventListener('submit', (e) => {
 
 function sendSync(action, extra = {}) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: 'sync', action, position: player.currentTime || 0, ...extra }));
+  ws.send(JSON.stringify({
+    type: 'sync', action, position: player.currentTime || 0,
+    playing: !player.paused, ...extra,
+  }));
 }
 
 
@@ -214,9 +266,7 @@ async function applyState(state) {
   if (currentUrl && player.readyState >= 1 && state.title &&
       currentTitle === state.title) {
     holdRemote(600);
-    if (Math.abs((player.currentTime || 0) - state.position) > 2) {
-      player.currentTime = state.position;
-    }
+    correctDrift(state);
     if (state.playing && player.paused) {
       player.play().then(() => $('sync-play').classList.add('hidden'))
         .catch(() => $('sync-play').classList.remove('hidden'));
@@ -226,20 +276,21 @@ async function applyState(state) {
   amHost = false;
   if (attemptCleanup) attemptCleanup();
   holdRemote(15000);
-  // URL bertanda tangan terikat IP peminta: anggota lain mengambil
-  // sumbernya sendiri dengan label/kualitas yang sama.
-  if (state.meta && state.meta.detailPath && window.MovieBoxClient) {
+  // Mode langsung: tiap penonton resolve sumbernya sendiri saat join
+  // (fresh, URL Filedon bertanda tangan 1 jam tidak dibagi). Hanya
+  // Pixeldrain/Filedon yang punya directUrl dari server; Blogger dan
+  // lainnya tidak masuk mode langsung. Mode proksi: pakai URL proksi
+  // bersama dari host apa adanya.
+  if (state.meta && state.meta.detailPath && state.meta.mode === 'langsung' &&
+      window.MovieBoxClient) {
     try {
-      const started = Date.now();
       const own = await window.MovieBoxClient.sources(
-        state.meta.id, state.meta.detailPath, state.meta.se, state.meta.ep);
+        state.meta.id, state.meta.detailPath, state.meta.se, state.meta.ep, true);
       const match = own.find((x) => x.label === state.meta.label &&
-        x.quality === state.meta.quality) || own[0];
-      if (match) {
-        state = { ...state, url: match.directUrl || match.url,
-          position: state.position + (state.playing ? (Date.now() - started) / 1000 : 0) };
-      }
-    } catch { /* pakai URL kiriman apa adanya */ }
+        x.quality === state.meta.quality && x.directUrl) ||
+        own.find((x) => x.directUrl);
+      if (match) state = { ...state, url: match.directUrl };
+    } catch { /* cadangan: URL kiriman host apa adanya */ }
     if (seq !== applySeq) return;
   }
   loadVideo(state.url);
@@ -249,9 +300,10 @@ async function applyState(state) {
     : `Diputar buat room: ${state.title || state.url}`;
   const seekTo = () => {
     if (seq !== applySeq) return;
-    if (Math.abs((player.currentTime || 0) - state.position) > 2) {
-      player.currentTime = state.position;
+    if (Math.abs((player.currentTime || 0) - targetPosition(state)) > 0.3) {
+      player.currentTime = targetPosition(state);
     }
+    player.playbackRate = 1;
     document.body.classList.add('playing');
     if (state.playing) {
       player.play().then(() => $('sync-play').classList.add('hidden'))
@@ -263,9 +315,11 @@ async function applyState(state) {
   else player.addEventListener('loadedmetadata', seekTo, { once: true });
 }
 
-player.addEventListener('play', () => { if (!applyingRemote && currentUrl) sendSync('play'); });
-player.addEventListener('pause', () => { if (!applyingRemote && currentUrl) sendSync('pause'); });
-player.addEventListener('seeked', () => { if (!applyingRemote && currentUrl) sendSync('seek'); });
+// Wasit: hanya host yang menggerakkan room. Penonton pause/seek
+// lokal tidak disiarkan (server juga menolak anchor non-host).
+player.addEventListener('play', () => { if (!applyingRemote && currentUrl && amHost) sendSync('play'); });
+player.addEventListener('pause', () => { if (!applyingRemote && currentUrl && amHost) sendSync('pause'); });
+player.addEventListener('seeked', () => { if (!applyingRemote && currentUrl && amHost) sendSync('seek'); });
 
 
 // ---------------------------------------------------------- menu & film
@@ -413,8 +467,12 @@ async function openDetail(item) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
         return;
       }
+      // Langsung dulu buat Pixeldrain/Filedon (directUrl dari server),
+      // proksi tetap ada sebagai cadangan manual. Blogger/lainnya
+      // hanya proksi, tidak ditawarkan langsung.
       data.sources = data.sources.flatMap((s) => s.directUrl
-        ? [{ ...s, via: 'proksi' }, { ...s, url: s.directUrl, via: 'langsung' }] : [s]);
+        ? [{ ...s, url: s.directUrl, via: 'langsung' }, { ...s, via: 'proksi' }]
+        : [{ ...s, via: 'proksi' }]);
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
@@ -444,6 +502,7 @@ async function openDetail(item) {
           $('now-playing').textContent =
             'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
           document.body.classList.remove('playing');
+          player.playbackRate = 1;
           amHost = false; currentTitle = ''; currentUrl = '';
         };
         const onReady = () => {
@@ -454,7 +513,8 @@ async function openDetail(item) {
             url,
             title: `${detail.title} ${label} [${source.label}]`,
             meta: { id: detail.id, detailPath: detail.detailPath, se, ep,
-              label: source.label, quality: source.quality },
+              label: source.label, quality: source.quality,
+              kind: source.kind || '', mode: source.via },
           });
           syncUrl();
         };
@@ -515,6 +575,7 @@ $('stop-playing').addEventListener('click', () => {
   if (attemptCleanup) attemptCleanup();
   if (amHost) sendSync('pause');
   player.pause();
+  player.playbackRate = 1;
   currentUrl = '';
   currentTitle = '';
   amHost = false;
@@ -551,16 +612,27 @@ $('sidebar-close').addEventListener('click', closeSidebar);
 $('sidebar-overlay').addEventListener('click', closeSidebar);
 
 $('sync-play').addEventListener('click', () => {
-  if (lastRemoteState && Math.abs((player.currentTime || 0) - lastRemoteState.position) > 2) {
-    player.currentTime = lastRemoteState.position;
+  if (lastRemoteState &&
+      Math.abs((player.currentTime || 0) - targetPosition(lastRemoteState)) > 0.3) {
+    player.currentTime = targetPosition(lastRemoteState);
   }
   player.play().then(() => $('sync-play').classList.add('hidden')).catch(() => {});
 });
-// Detak sinkron: yang memutar mengirim posisi tiap 5 detik,
-// anggota lain meluruskan bila meleset lebih dari 2 detik.
+// Heartbeat anchor host tiap 5 detik (posisi + status putar);
+// penonton mengoreksi drift dari anchor itu.
 setInterval(() => {
-  if (amHost && currentUrl && !player.paused && !applyingRemote) sendSync('seek');
+  if (amHost && currentUrl && !applyingRemote) sendSync('anchor');
 }, 5000);
+// Ping offset jam berkala; sampel terbaik dilupakan pelan-pelan
+// supaya offset mengikuti perubahan jaringan.
+setInterval(() => { bestRttMs = Math.max(bestRttMs, 250); sendPing(); }, 10000);
+// Penonton: kembalikan kecepatan normal begitu drift kecil lagi,
+// tanpa menunggu heartbeat berikutnya.
+setInterval(() => {
+  if (!amHost && currentUrl && lastRemoteState && !player.paused) {
+    correctDrift(lastRemoteState, false);
+  }
+}, 1000);
 
 // Refresh/deploy ulang: masuk lagi otomatis bila nama dan kode room tersimpan.
 const noAuto = safeStorage.get('csweb-no-auto');

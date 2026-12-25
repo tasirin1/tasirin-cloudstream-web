@@ -139,6 +139,25 @@ async function fetchCatalog(repos, fetchFn = fetch) {
   return catalog;
 }
 
+// Mode langsung: hanya Pixeldrain (CORS *, Range 206 terverifikasi) dan
+// Filedon/R2 (playback <video> cross-origin tanpa CORS, URL bertanda
+// tangan 1 jam) yang boleh diputar dari perangkat penonton. Blogger/
+// googlevideo terikat IP + Referer (403) dan extractor lain belum
+// terverifikasi langsung: tetap lewat proksi server.
+function sourceKind(source) {
+  const label = String((source && source.label) || '').toLowerCase();
+  const url = String((source && (source.url || source.directUrl)) || '').toLowerCase();
+  if (label.includes('pixeldrain') || url.includes('pixeldrain.')) return 'pixeldrain';
+  if (label.includes('filedon') || url.includes('r2.cloudflarestorage.com')) return 'filedon';
+  if (label.includes('blogger') || url.includes('googlevideo') ||
+      url.includes('blogger.googleusercontent')) return 'blogger';
+  return 'lain';
+}
+function directEligible(source) {
+  const kind = sourceKind(source);
+  return kind === 'pixeldrain' || kind === 'filedon';
+}
+
 function currentPosition(state, now = Date.now()) {
   if (!state.playing) return state.position;
   return state.position + Math.max(0, (now - state.updatedAt) / 1000);
@@ -150,6 +169,9 @@ function publicState(state, now = Date.now()) {
     title: state.title,
     playing: state.playing,
     position: currentPosition(state, now),
+    // Patokan waktu server: klien menghitung posisi kini dengan offset
+    // jamnya (ping/pong), bukan jam lokal yang bisa miring.
+    serverTime: now,
     by: state.by,
     meta: state.meta || null,
   };
@@ -346,19 +368,33 @@ function createAppServer(options = {}) {
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
     const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));
     if (!id || !detailPath) throw new Error('id/detailPath kosong');
+    // fresh=1: resolve ulang per penonton (URL Filedon bertanda tangan
+    // 1 jam, tidak boleh dibagi dari cache bersama). Hasil fresh tidak
+    // disimpan ke cache bersama.
+    const fresh = req.query.fresh === '1';
     let fromCache = true;
-    const sources = await cached(`sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
-      async () => { fromCache = false; return moviebox.sources(id, detailPath, se, ep); });
+    const sources = fresh
+      ? await moviebox.sources(id, detailPath, se, ep)
+      : await cached(`sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
+        async () => { fromCache = false; return moviebox.sources(id, detailPath, se, ep); });
+    if (fresh) fromCache = false;
     noteSources('server', sources, { id, detailPath, se, ep, cached: fromCache });
     return {
-      sources: sources.map((s) => ({
-        label: s.label,
-        quality: s.quality,
-        codec: s.codec,
-        via: s.via || 'mobile',
-        url: registerStream(s.url, s.headers),
-        directUrl: s.url,
-      })),
+      sources: sources.map((s) => {
+        const kind = sourceKind(s);
+        const direct = directEligible(s);
+        return {
+          label: s.label,
+          quality: s.quality,
+          codec: s.codec,
+          via: s.via || 'mobile',
+          kind,
+          // url = proksi server (selalu ada sebagai cadangan);
+          // directUrl hanya untuk yang lolos mode langsung.
+          url: registerStream(s.url, s.headers),
+          directUrl: direct ? s.url : '',
+        };
+      }),
     };
   }));
 
@@ -480,6 +516,7 @@ function createAppServer(options = {}) {
     if (!rooms.has(code)) {
       rooms.set(code, {
         code,
+        hostId: '',
         members: new Map(),
         chat: [],
         state: { url: '', title: '', playing: false, position: 0, updatedAt: Date.now(), by: '', meta: null },
@@ -538,17 +575,22 @@ function createAppServer(options = {}) {
         const id = crypto.randomBytes(9).toString('base64url');
         joined = { room, id, name };
         room.members.set(id, { ws, name });
+        if (!room.hostId) room.hostId = id;
         ws.send(
           JSON.stringify({
             type: 'joined',
             room: code,
             name,
+            id,
+            hostId: room.hostId,
+            isHost: room.hostId === id,
+            serverTime: Date.now(),
             members: memberNames(room),
             state: publicState(room.state),
             chat: room.chat,
           })
         );
-        broadcast(room, { type: 'members', members: memberNames(room) }, ws);
+        broadcast(room, { type: 'members', members: memberNames(room), hostId: room.hostId }, ws);
         broadcast(
           room,
           { type: 'chat', message: { system: true, text: `${name} bergabung`, at: Date.now() } },
@@ -557,6 +599,15 @@ function createAppServer(options = {}) {
         return;
       }
 
+      if (msg.type === 'ping') {
+        // Ukur offset jam klien<->server buat patokan anchor.
+        ws.send(JSON.stringify({
+          type: 'pong',
+          t0: Number.isFinite(msg.t0) ? msg.t0 : 0,
+          serverTime: Date.now(),
+        }));
+        return;
+      }
       if (!joined) return;
       const { room, name } = joined;
 
@@ -575,6 +626,12 @@ function createAppServer(options = {}) {
 
       if (msg.type === 'sync') {
         const now = Date.now();
+        // Wasit: hanya host yang boleh menggerakkan anchor
+        // (play/pause/seek/heartbeat). Memulai judul baru (url)
+        // mengambil alih host. Penonton tidak bisa menggeser room.
+        const isHost = room.hostId === joined.id;
+        if (msg.action !== 'url' && !isHost) return;
+        if (msg.action === 'anchor' && now - lastSyncAt < 2000) return;
         if ((msg.action === 'seek' || msg.action === 'url') && now - lastSyncAt < (msg.action === 'url' ? 500 : 200)) return;
         lastSyncAt = now;
         const state = room.state;
@@ -590,7 +647,10 @@ function createAppServer(options = {}) {
             ep: Math.min(2000, Math.max(0, parseInt(msg.meta.ep, 10) || 0)),
             label: cleanText(msg.meta.label, 60),
             quality: Math.max(0, parseInt(msg.meta.quality, 10) || 0),
+            kind: cleanText(msg.meta.kind, 20),
+            mode: msg.meta.mode === 'langsung' ? 'langsung' : 'proksi',
           } : null;
+          room.hostId = joined.id;
           state.position = 0;
           state.playing = true;
         } else if (msg.action === 'play') {
@@ -601,12 +661,19 @@ function createAppServer(options = {}) {
           state.playing = false;
         } else if (msg.action === 'seek') {
           state.position = position;
+        } else if (msg.action === 'anchor') {
+          // Heartbeat host: posisi + status putar terkini.
+          state.position = position;
+          state.playing = msg.playing === true;
         } else {
           return;
         }
         state.updatedAt = now;
         state.by = name;
-        broadcast(room, { type: 'sync', action: msg.action, state: publicState(state, now) }, ws);
+        broadcast(room, {
+          type: 'sync', action: msg.action, hostId: room.hostId,
+          state: publicState(state, now),
+        }, ws);
       }
     });
 
@@ -617,7 +684,8 @@ function createAppServer(options = {}) {
       if (room.members.size === 0) {
         rooms.delete(room.code);
       } else {
-        broadcast(room, { type: 'members', members: memberNames(room) });
+        if (room.hostId === id) room.hostId = room.members.keys().next().value;
+        broadcast(room, { type: 'members', members: memberNames(room), hostId: room.hostId });
         broadcast(room, {
           type: 'chat',
           message: { system: true, text: `${name} keluar`, at: Date.now() },
@@ -649,4 +717,7 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createAppServer, parseRepos, normalizePlugin, fetchCatalog, cleanRoomCode };
+module.exports = {
+  createAppServer, parseRepos, normalizePlugin, fetchCatalog, cleanRoomCode,
+  sourceKind, directEligible,
+};

@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
-const { createAppServer, parseRepos, fetchCatalog } = require('../server');
+const { createAppServer, parseRepos, fetchCatalog, sourceKind, directEligible } = require('../server');
 
 test('parseRepos: env kosong pakai bawaan, env terisi dipisah koma/baris', () => {
   assert.equal(parseRepos('').length, 1);
@@ -91,11 +91,53 @@ test('room: dua anggota sync chat + video', async (t) => {
   assert.equal(sync.state.playing, true);
   assert.equal(sync.state.by, 'Tasirin');
 
-  const pauseSeen = waitFor(a, 'sync');
+  // Wasit: penonton (bukan host) tidak bisa menggerakkan anchor.
+  let bSyncSeen = false;
+  b.once('message', (raw) => {
+    if (JSON.parse(raw.toString()).type === 'sync') bSyncSeen = true;
+  });
   b.send(JSON.stringify({ type: 'sync', action: 'pause', position: 42 }));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(bSyncSeen, false, 'anchor non-host disiarkan');
+
+  // Host pause + heartbeat anchor sampai ke penonton, ada serverTime.
+  const pauseSeen = waitFor(b, 'sync');
+  a.send(JSON.stringify({ type: 'sync', action: 'pause', position: 42 }));
   const pause = await pauseSeen;
   assert.equal(pause.state.playing, false);
   assert.equal(pause.state.position, 42);
+  assert.ok(Number.isFinite(pause.state.serverTime), 'serverTime hilang');
+
+  await new Promise((r) => setTimeout(r, 2100));
+  const anchorSeen = waitFor(b, 'sync');
+  a.send(JSON.stringify({ type: 'sync', action: 'anchor', position: 50, playing: true }));
+  const anchor = await anchorSeen;
+  assert.equal(anchor.action, 'anchor');
+  assert.equal(anchor.state.playing, true);
+  assert.ok(anchor.state.position >= 50);
+
+  // Ping/pong buat offset jam.
+  const pongSeen = waitFor(b, 'pong');
+  b.send(JSON.stringify({ type: 'ping', t0: 12345 }));
+  const pong = await pongSeen;
+  assert.equal(pong.t0, 12345);
+  assert.ok(Number.isFinite(pong.serverTime));
+});
+
+test('mode langsung: hanya Pixeldrain/Filedon, Blogger proksi', () => {
+  assert.equal(sourceKind({ label: 'Pixeldrain [DL]', url: 'https://pixeldrain.com/api/file/x?download' }), 'pixeldrain');
+  assert.equal(directEligible({ label: 'Pixeldrain [DL]', url: 'https://pixeldrain.com/api/file/x?download' }), true);
+  assert.equal(directEligible({ label: 'Filedon [Filedon]', url: 'https://abc.r2.cloudflarestorage.com/f.mp4?X-Amz-Expires=3600' }), true);
+  assert.equal(sourceKind({ label: 'Blogger [Blogger]', url: 'https://rr1.googlevideo.com/videoplayback?ip=1.2.3.4' }), 'blogger');
+  assert.equal(directEligible({ label: 'Blogger [Blogger]', url: 'https://rr1.googlevideo.com/videoplayback' }), false);
+  assert.equal(directEligible({ label: 'Gofile [DL]', url: 'https://store1.gofile.io/f.mp4' }), false);
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.ok(app.includes('playbackRate = drift > 0 ? 1.05 : 0.95'), 'koreksi rate halus hilang');
+  assert.ok(app.includes("sendSync('anchor')"), 'heartbeat anchor hilang');
+  assert.ok(app.includes('ep, true)'), 'resolve fresh per penonton hilang');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.ok(server.includes("req.query.fresh === '1'"), 'fresh resolve server hilang');
 });
 
 test('winbu: parse item dan detail', () => {

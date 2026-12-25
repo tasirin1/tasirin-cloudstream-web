@@ -13,11 +13,13 @@ CloudStream versi web (MVP): nonton bareng dalam **room** yang tersinkron.
   menampilkan daftar plugin/provider-nya di halaman utama.
 - **Menu film** — kategori Trending, Hollywood, Horor Indonesia, Anime, Kartun,
   dan genre lain; **pencarian film/series**; detail + daftar episode.
-- **Putar langsung tanpa tempel link** — sumber diambil dari API web MovieBox
-  langsung oleh browser pengguna (URL CDN bertanda tangan terikat IP peminta,
-  server datacenter ditolak CDN), dub Indonesia di urutan paling atas.
-  Anggota room lain mengambil sumbernya sendiri dengan label yang sama,
-  jadi tetap sinkron.
+- **Mode langsung (wasit)** — sumber Winbu Pixeldrain/Filedon diputar
+  langsung dari perangkat tiap penonton (Filedon di-resolve segar per
+  penonton, URL bertanda tangan 1 jam); Blogger/lainnya tetap lewat
+  proksi server, dan proksi juga jadi cadangan manual sumber langsung.
+  Server hanya wasit room/chat/anchor: hanya host yang menggerakkan
+  play/pause/seek + heartbeat anchor, offset jam diukur ping/pong,
+  drift penonton dikoreksi halus (playbackRate) atau seek.
 - **Player** — MP4/HLS dari sumber film, atau link HLS/MP4 yang ditempel manual.
 
 > Catatan jujur: plugin CloudStream adalah file Android (`.cs3`) dan tidak bisa
