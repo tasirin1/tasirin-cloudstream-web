@@ -8,7 +8,7 @@ RUN apk add --no-cache curl ca-certificates \
  && curl -fsSL -o /tmp/wireproxy.tar.gz https://github.com/windtf/wireproxy/releases/download/v1.1.2/wireproxy_linux_amd64.tar.gz \
  && tar -xzf /tmp/wireproxy.tar.gz -C /usr/local/bin wireproxy \
  && chmod +x /usr/local/bin/wgcf /usr/local/bin/wireproxy && rm /tmp/wireproxy.tar.gz
-COPY server.js moviebox.js winbu.js start.sh ./
+COPY server.js moviebox.js start.sh ./
 COPY public ./public
 USER node
 EXPOSE 8080

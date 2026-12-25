@@ -140,14 +140,21 @@ test('mode langsung: hanya Pixeldrain/Filedon, Blogger proksi', () => {
   assert.ok(server.includes("req.query.fresh === '1'"), 'fresh resolve server hilang');
 });
 
-test('winbu: parse item dan detail', () => {
-  const wb = require('../winbu');
-  const items = wb._test.parseItems('<a href="https://winbu.org/anime/one-piece/" class="ml-mask" title="One Piece"><img src="https://x.example/p.jpg" class="mli-thumb"><div class="judul">One Piece</div></a>');
-  assert.equal(items.length, 1);
-  assert.equal(items[0].detailPath, 'anime~one-piece');
-  assert.equal(wb._test.decodePath('anime~one-piece'), 'https://winbu.org/anime/one-piece/');
-  assert.equal(wb._test.qualityOf('720p'), 720);
-  assert.equal(wb.SECTIONS.length, 3);
+test('moviebox: client token dan pemetaan item', () => {
+  const mb = require('../moviebox');
+  assert.match(mb._test.clientToken(), /^\d+,\w{32}$/);
+  const item = mb._test.toItem({
+    subjectId: '123', subjectType: 2, title: 'One Piece',
+    cover: { url: 'https://x.example/p.jpg' }, releaseDate: '2023-08-31',
+    detailPath: 'one-piece-abc',
+  });
+  assert.equal(item.type, 'series');
+  assert.equal(item.detailPath, 'one-piece-abc'); // kunci detail mobile = subjectId
+  assert.equal(mb._test.canonicalUrl('https://api6.aoneroom.com/x?b=2&a=1'), '/x?a=1&b=2');
+  assert.match(mb._test.xClientToken(1700000000000), /^1700000000000,\w{32}$/);
+  assert.match(mb._test.xTrSignature('GET','application/json','application/json','https://api6.aoneroom.com/x?a=1',null,1700000000000), /^1700000000000\|2\|[A-Za-z0-9+/=]+$/);
+  assert.equal(mb._test.toItem({ subjectId: '1', title: 'Film India', countryName: 'India' }), null);
+  assert.equal(mb.SECTIONS.length, 20);
 });
 
 test('id yang dirujuk app.js ada di index.html', () => {

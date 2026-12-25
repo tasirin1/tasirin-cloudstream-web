@@ -13,10 +13,10 @@ CloudStream versi web (MVP): nonton bareng dalam **room** yang tersinkron.
   menampilkan daftar plugin/provider-nya di halaman utama.
 - **Menu film** — kategori Trending, Hollywood, Horor Indonesia, Anime, Kartun,
   dan genre lain; **pencarian film/series**; detail + daftar episode.
-- **Mode langsung (wasit)** — sumber Winbu Pixeldrain/Filedon diputar
-  langsung dari perangkat tiap penonton (Filedon di-resolve segar per
-  penonton, URL bertanda tangan 1 jam); Blogger/lainnya tetap lewat
-  proksi server, dan proksi juga jadi cadangan manual sumber langsung.
+- **Mode langsung (wasit)** — sumber yang lolos mode langsung diputar
+  dari perangkat tiap penonton (di-resolve segar per penonton, URL
+  bertanda tangan tidak dibagi); lainnya tetap lewat proksi server,
+  dan proksi juga jadi cadangan manual sumber langsung.
   Server hanya wasit room/chat/anchor: hanya host yang menggerakkan
   play/pause/seek + heartbeat anchor, offset jam diukur ping/pong,
   drift penonton dikoreksi halus (playbackRate) atau seek.

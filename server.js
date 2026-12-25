@@ -5,7 +5,7 @@ const path = require('path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
-const moviebox = require('./winbu');
+const moviebox = require('./moviebox');
 const { ProxyAgent } = require('undici');
 const warpDispatcher = process.env.WARP_PROXY ? new ProxyAgent(process.env.WARP_PROXY) : undefined;
 
@@ -368,8 +368,8 @@ function createAppServer(options = {}) {
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
     const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));
     if (!id || !detailPath) throw new Error('id/detailPath kosong');
-    // fresh=1: resolve ulang per penonton (URL Filedon bertanda tangan
-    // 1 jam, tidak boleh dibagi dari cache bersama). Hasil fresh tidak
+    // fresh=1: resolve ulang per penonton (URL bertanda tangan tidak
+    // boleh dibagi dari cache bersama). Hasil fresh tidak
     // disimpan ke cache bersama.
     const fresh = req.query.fresh === '1';
     let fromCache = true;
