@@ -6,7 +6,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin Streaming</title>
-<link rel="stylesheet" href="/style.css?v=0.20.19">
+<link rel="stylesheet" href="/style.css?v=0.20.20">
 <style>
 .layout,.stage,#browse-view,#detail-view,#catalog-view,.sections,.menu,#movie-grid{min-width:0!important;max-width:100%!important}
 #movie-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:.55rem}
@@ -71,6 +71,10 @@
           <input id="search-input" placeholder="🔍 Cari film / series... mis. One Piece" autocomplete="off">
           <button type="submit" class="primary">Cari</button>
         </form>
+        <div id="history-box" class="hidden">
+          <h2>Terakhir ditonton</h2>
+          <div id="history-grid" class="movie-grid"></div>
+        </div>
         <div id="sections" class="sections"></div>
         <h2 id="browse-title">Trending</h2>
         <div id="movie-grid" class="movie-grid"></div>
@@ -98,8 +102,8 @@
 
 <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
-<script src="/provider-registry.js?v=0.20.19"></script>
-<script src="/moviebox-client.js?v=0.20.19"></script>
-<script src="/app.js?v=0.20.19"></script>
+<script src="/provider-registry.js?v=0.20.20"></script>
+<script src="/moviebox-client.js?v=0.20.20"></script>
+<script src="/app.js?v=0.20.20"></script>
 </body>
 </html>

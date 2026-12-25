@@ -134,7 +134,7 @@ async function fetchJson(url, fetchFn) {
 // Repository ekstensi CloudStream: repo.json -> pluginLists[] -> plugins.json[]
 async function fetchCatalog(repos, fetchFn = fetch) {
   const catalog = { repos: [], plugins: [], errors: [] };
-  for (const repoUrl of repos) {
+  for (const repoUrl of repos.slice(0, 10)) {
     try {
       const repo = await fetchJson(repoUrl, fetchFn);
       const repoName = cleanText(repo && repo.name, 120) || repoUrl;
@@ -345,8 +345,11 @@ function createAppServer(options = {}) {
   }
 
   app.get('/healthz', (req, res) => {
+    const given = String(req.headers['x-healthz-token'] || '');
     const full = process.env.HEALTHZ_TOKEN &&
-      req.headers['x-healthz-token'] === process.env.HEALTHZ_TOKEN;
+      given.length === process.env.HEALTHZ_TOKEN.length &&
+      crypto.timingSafeEqual(Buffer.from(given),
+        Buffer.from(process.env.HEALTHZ_TOKEN));
     return res.json({
     ok: true, version: VERSION,
     uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
@@ -355,9 +358,7 @@ function createAppServer(options = {}) {
     warpProxy: Boolean(warpDispatcher),
     ...(full ? {
       lastStream: lastStreams[0] || null, lastStreams, lastSources, lastEvents,
-    } : {
-      lastEvents: lastEvents.map((e) => ({ at: e.at, event: e.event })),
-    }),
+    } : {}),
     });
   });
   // Browser melaporkan sumber fallback-nya supaya ikut tercatat.
@@ -553,7 +554,7 @@ function createAppServer(options = {}) {
       // Cookie/otorisasi tidak menyeberang ke host lain.
       if (hostOf(next) !== hostOf(current)) {
         headers = Object.fromEntries(Object.entries(headers)
-          .filter(([name]) => !/^(cookie|authorization)$/i.test(name)));
+          .filter(([name]) => /^(user-agent|range|referer)$/i.test(name)));
       }
       if (res.body) res.body.cancel().catch(() => {});
       current = next;
@@ -655,6 +656,7 @@ function createAppServer(options = {}) {
         const dir = registeredUrl.pathname.replace(/[^/]*$/, '');
         if (target.host === registeredUrl.host &&
             target.pathname.startsWith(dir)) {
+          target.search = '';
           entry = { ...registered, url: target.href };
         } else entry = null;
       } catch { entry = null; }
@@ -980,7 +982,9 @@ function createAppServer(options = {}) {
         if (msg.action === 'url' && !isHost && (room.state.url || room.state.title)) return;
         if (msg.action !== 'url' && !isHost) return;
         if (msg.action === 'anchor' && now - lastSyncAt < 2000) return;
-        if ((msg.action === 'play' || msg.action === 'pause') && now - lastSyncAt < 200) return;
+        if ((msg.action === 'play' || msg.action === 'pause' ||
+             msg.action === 'caption' || msg.action === 'stop') &&
+            now - lastSyncAt < 200) return;
         if ((msg.action === 'seek' || msg.action === 'url') && now - lastSyncAt < (msg.action === 'url' ? 500 : 200)) return;
         lastSyncAt = now;
         const state = room.state;

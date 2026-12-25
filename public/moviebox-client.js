@@ -346,7 +346,11 @@ window.MovieBoxClient = (() => {
   let sourcesQueue = Promise.resolve();
   function sources(id, detailPath, se = 0, ep = 0) {
     // Serial: state diag/caption/token bersama tidak saling menimpa.
-    const run = sourcesQueue.then(() => sourcesInner(id, detailPath, se, ep));
+    const run = sourcesQueue.then(() => Promise.race([
+      sourcesInner(id, detailPath, se, ep),
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error('sumber timeout')), 45000)),
+    ]));
     sourcesQueue = run.catch(() => {});
     return run;
   }
@@ -393,6 +397,9 @@ window.MovieBoxClient = (() => {
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
           , { signal: AbortSignal.timeout(30000) }).then((r) => r.json());
         for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
+        for (const c of data.captions || []) {
+          if (c && c.url) captions.push({ lang: c.lang || '', url: c.url });
+        }
       } catch { /* lanjut H5 */ }
       diag.push(`server:${out.length}`);
     }

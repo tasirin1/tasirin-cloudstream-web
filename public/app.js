@@ -106,6 +106,48 @@ let reconnects = 0;
 let joinedOnce = false;
 let roomToken = '';
 let resumeKey = '';
+let episodeContext = null;
+let autoNextTimer = null;
+function saveHistory(item) {
+  try {
+    const list = JSON.parse(localStorage.getItem('history') || '[]')
+      .filter((x) => x && x.detailPath !== item.detailPath);
+    list.unshift(item);
+    localStorage.setItem('history', JSON.stringify(list.slice(0, 12)));
+  } catch { /* abaikan */ }
+  renderHistory();
+}
+function renderHistory() {
+  const box = $('history-box');
+  const grid = $('history-grid');
+  if (!box || !grid) return;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('history') || '[]'); } catch { list = []; }
+  list = Array.isArray(list) ? list.filter((x) => x && x.detailPath && x.title) : [];
+  box.classList.toggle('hidden', !list.length);
+  grid.innerHTML = '';
+  for (const item of list) grid.appendChild(movieCard(item));
+}
+player.addEventListener('ended', () => {
+  if (!amHost || !episodeContext) return;
+  const { detail, se, ep, loadSources } = episodeContext;
+  const episodes = detail.episodes || [];
+  const index = episodes.findIndex((x) => x.se === se && x.ep === ep);
+  const next = index >= 0 ? episodes[index + 1] : null;
+  if (!next) return;
+  let left = 10;
+  $('now-playing').textContent = `Episode berikutnya (${next.name}) dalam ${left} detik…`;
+  clearInterval(autoNextTimer);
+  autoNextTimer = setInterval(() => {
+    left--;
+    if (left > 0) {
+      $('now-playing').textContent = `Episode berikutnya (${next.name}) dalam ${left} detik…`;
+      return;
+    }
+    clearInterval(autoNextTimer);
+    loadSources(next.se, next.ep, next.name, true);
+  }, 1000);
+});
 let resumeSavedAt = 0;
 player.addEventListener('timeupdate', () => {
   if (!resumeKey || Date.now() - resumeSavedAt < 5000) return;
@@ -304,7 +346,11 @@ function loadVideo(url, extHint = '') {
 
 let captionBlobUrl = '';
 let captionSeq = 0;
+let appliedCaptionUrl = '__none__';
 async function applyCaption(caption) {
+  const url = (caption && caption.url) || '';
+  if (url === appliedCaptionUrl) return;
+  appliedCaptionUrl = url;
   const seq = ++captionSeq;
   for (const track of [...player.querySelectorAll('track')]) track.remove();
   if (captionBlobUrl) { URL.revokeObjectURL(captionBlobUrl); captionBlobUrl = ''; }
@@ -480,6 +526,7 @@ async function loadProviders() {
 }
 
 async function loadSections() {
+  renderHistory();
   try {
     const data = await fetch(`${providerApi()}/sections`).then((r) => r.json());
     const box = $('sections');
@@ -528,12 +575,12 @@ async function loadBrowse(append) {
     if (seq !== browseSeq) return;
     if (data.error) throw new Error(data.error);
     if (!append) $('movie-grid').innerHTML = '';
-    if (!data.items.length && !append) {
+    if (!(Array.isArray(data.items) && data.items.length) && !append) {
       $('movie-grid').innerHTML = '<p class="muted">Nggak ada film di sini.</p>';
     }
     browseMode.page = page;
-    data.items.forEach((item) => $('movie-grid').appendChild(movieCard(item)));
-    $('load-more').classList.toggle('hidden', data.items.length < 10);
+    (Array.isArray(data.items) ? data.items : []).forEach((item) => $('movie-grid').appendChild(movieCard(item)));
+    $('load-more').classList.toggle('hidden', !(Array.isArray(data.items) && data.items.length >= 10));
   } catch (err) {
     if (seq !== browseSeq) return;
     if (!append) $('movie-grid').innerHTML = '';
@@ -601,7 +648,8 @@ async function openDetail(item) {
   const sourceBox = document.createElement('div');
   sourceBox.innerHTML = '<p class="muted">Pilih episode di bawah, sumber putarnya muncul di sini.</p>';
   body.appendChild(sourceBox);
-  const loadSources = async (se, ep, label) => {
+  const loadSources = async (se, ep, label, autoPlay = false) => {
+    episodeContext = { detail, se, ep, loadSources };
     const seq = ++sourcesSeq;
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
     sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -615,7 +663,7 @@ async function openDetail(item) {
             .then((r) => r.json());
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
-      if (!data.sources.length) {
+      if (!Array.isArray(data.sources) || !data.sources.length) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
         if (activeProvider() && activeProvider().lastDiag) {
           const diag = document.createElement('p');
@@ -690,6 +738,9 @@ async function openDetail(item) {
           return;
         }
         resumeKey = `resume:${activeProviderId}:${detail.detailPath}:${se}:${ep}`;
+        saveHistory({ id: detail.id, title: detail.title, poster: detail.poster,
+          year: detail.year, type: detail.type, rating: detail.rating,
+          detailPath: detail.detailPath });
         const resumeAt = Number(localStorage.getItem(resumeKey)) || 0;
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
@@ -780,6 +831,7 @@ async function openDetail(item) {
         list.appendChild(btn);
       });
       sourceBox.append(heading, list);
+      if (autoPlay && data.sources.length) attempt(0);
     } catch (err) {
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
