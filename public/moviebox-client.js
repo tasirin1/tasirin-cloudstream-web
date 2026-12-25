@@ -262,6 +262,19 @@ window.MovieBoxClient = (() => {
   async function mobileSources(wanted, se, ep, add) {
     await mobileToken();
     for (const dub of wanted) {
+      // File siap pakai di detail mobile (resourceDetectors).
+      const det = await mobileData(
+        `/wefeed-mobile-bff/subject-api/get?subjectId=${encodeURIComponent(dub.id)}&detail=1`
+      ).catch(() => null);
+      for (const detector of ((det && det.resourceDetectors) || []).filter(Boolean)) {
+        for (const res of (detector.resolutionList || []).filter(Boolean)) {
+          if (ep > 0 && res.episode && res.episode !== ep) continue;
+          if (se > 0 && res.se && res.se !== se) continue;
+          add(res.resourceLink || res.url,
+            res.resolution || detector.resolution || 0, dub.label, res.codecName || '');
+        }
+        if (detector.downloadUrl) add(detector.downloadUrl, 0, dub.label, '');
+      }
       const res = await mobileData(
         `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
       ).catch(() => null);
@@ -271,22 +284,31 @@ window.MovieBoxClient = (() => {
       for (const item of chosen.length ? chosen : (se === 0 && ep === 0 ? list : [])) {
         add(item.resourceLink || item.url, item.resolution || 0, dub.label, '');
       }
-      const collect = async (s, e) => {
+      const collect = async (s, e, extra = '') => {
         const play = await mobileData(
-          `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`
+          `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}${extra}`
         ).catch(() => null);
         let found = 0;
+        let h264 = 0;
         for (const stream of ((play && play.streams) || []).filter(Boolean)) {
           const qualities = String(stream.resolutions || '').split(',')
             .map((q) => parseInt(q, 10)).filter((q) => q > 0);
           for (const quality of qualities.length ? qualities : [0]) {
-            if (add(stream.url, quality, dub.label, stream.codecName || '')) found++;
+            if (add(stream.url, quality, dub.label, stream.codecName || '')) {
+              found++;
+              if (/h264|avc/i.test(stream.codecName || '')) h264++;
+            }
           }
         }
-        return found;
+        return { found, h264 };
       };
-      const found = await collect(se, ep);
-      if (!found && ep > 0) await collect(0, 0);
+      let got = await collect(se, ep);
+      if (!got.found && ep > 0) got = await collect(0, 0);
+      // Browser HP umumnya tidak bisa hevc: minta varian h264 saja.
+      if (!got.h264) {
+        await collect(se, ep,
+          '&supportCodecs%5Bh264%5D=1&supportCodecs%5Bhevc%5D=0');
+      }
     }
   }
 

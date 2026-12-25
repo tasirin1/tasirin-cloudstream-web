@@ -500,6 +500,16 @@ async function openDetail(item) {
           // menembak CDN berulang dan memperpanjang batas 429.
           $('now-playing').textContent =
             'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
+          // Probe sekali: bedakan codec tak didukung vs URL ditolak CDN.
+          fetch(url, { headers: { Range: 'bytes=0-2047' } })
+            .then(async (r) => {
+              const buf = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
+              $('now-playing').textContent +=
+                ` (probe: HTTP ${r.status} ${r.headers.get('content-type') || '?'} ${buf.byteLength}B)`;
+            })
+            .catch((err) => {
+              $('now-playing').textContent += ` (probe: ${err.message})`;
+            });
           document.body.classList.remove('playing');
           player.playbackRate = 1;
           amHost = false; currentTitle = ''; currentUrl = '';
