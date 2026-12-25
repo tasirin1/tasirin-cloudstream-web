@@ -625,6 +625,12 @@ async function openDetail(item) {
       const pathRank = (s) => (extOf(s) === 'mpd' && s.via === 'proksi' ? 0
         : extOf(s) === 'mpd' ? 2 : s.via === 'langsung' ? 1 : 3);
       data.sources.sort((a, b) => pathRank(a) - pathRank(b));
+      // mp4 resource terikat IP browser dan ditolak CDN (428) lewat
+      // proksi maupun langsung; bila ada DASH, sembunyikan supaya
+      // tidak ada klik yang menembak CDN dengan permintaan pasti gagal.
+      if (data.sources.some((s) => extOf(s) === 'mpd')) {
+        data.sources = data.sources.filter((s) => extOf(s) !== 'mp4');
+      }
       const captions = (data.captions || []).slice()
         .sort((a, b) => (/indo/i.test(b.lang) ? 1 : 0) - (/indo/i.test(a.lang) ? 1 : 0));
       const sel = $('subtitle-select');
@@ -700,20 +706,7 @@ async function openDetail(item) {
           // menembak CDN berulang dan memperpanjang batas 429.
           $('now-playing').textContent =
             'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
-          // Probe sekali: bedakan codec tak didukung vs URL ditolak CDN.
-          (isPrivateUrl(url)
-            ? Promise.reject(new Error('host lokal ditolak'))
-            : fetch(url, { headers: { Range: 'bytes=0-2047' } }))
-            .then(async (r) => {
-              const buf = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
-              const probe = `HTTP ${r.status} ${r.headers.get('content-type') || '?'} ${buf.byteLength}B`;
-              $('now-playing').textContent += ` (probe: ${probe})`;
-              reportPlay(false, probe, 'gagal diputar');
-            })
-            .catch((err) => {
-              $('now-playing').textContent += ` (probe: ${err.message})`;
-              reportPlay(false, err.message, 'gagal diputar');
-            });
+          reportPlay(false, '', 'gagal diputar');
           document.body.classList.remove('playing');
           player.playbackRate = 1;
           stopEngines();
