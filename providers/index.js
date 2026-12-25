@@ -19,6 +19,8 @@ function register(provider) {
 }
 
 register(require('./moviebox'));
+const custom = require('./custom');
+if (custom) register(custom);
 
 module.exports = {
   register,

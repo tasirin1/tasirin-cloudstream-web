@@ -379,12 +379,10 @@ function createAppServer(options = {}) {
       res.json({ token: provider.clientToken ? provider.clientToken() : '' });
     });
   app.get(['/api/movie/sections', '/api/provider/:provider/sections'],
-    (req, res) => {
-      res.json({ sections: providerOf(req).sections() });
-    });
-  app.get(['/api/movie/home', '/api/provider/:provider/home'], movieRoute((req) => {
+    movieRoute(async (req) => ({ sections: await providerOf(req).sections() })));
+  app.get(['/api/movie/home', '/api/provider/:provider/home'], movieRoute(async (req) => {
     const provider = providerOf(req);
-    const section = cleanText(req.query.section, 80) || provider.sections()[0].key;
+    const section = cleanText(req.query.section, 80) || (await provider.sections())[0].key;
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     return cached(`${provider.id}:home:${section}:${page}`, 5 * 60 * 1000, async () => ({
       items: await provider.home(section, page),
@@ -471,9 +469,12 @@ function createAppServer(options = {}) {
       : await cached(`${provider.id}:sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
         async () => { fromCache = false; return provider.loadLinks(id, detailPath, se, ep); });
     if (fresh) fromCache = false;
-    noteSources('server', sources, { id, detailPath, se, ep, cached: fromCache, fresh });
+    const sourceList = Array.isArray(sources) ? sources : (sources.sources || []);
+    const captions = Array.isArray(sources) ? [] : (sources.captions || []);
+    noteSources('server', sourceList, { id, detailPath, se, ep, cached: fromCache, fresh });
     return {
-      sources: sources.map((s) => {
+      captions,
+      sources: sourceList.map((s) => {
         const kind = sourceKind(s);
         const direct = directEligible(s);
         return {

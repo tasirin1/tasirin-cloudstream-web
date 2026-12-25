@@ -2,8 +2,11 @@
 
 const $ = (id) => document.getElementById(id);
 // Provider aktif ala CloudStream; MovieBoxClient alias lama.
-const activeProvider = () => (window.Providers && window.Providers.active())
+let activeProviderId = localStorage.getItem('provider') || 'moviebox';
+const activeProvider = () => (window.Providers
+  && (window.Providers.get(activeProviderId) || window.Providers.active()))
   || window.MovieBoxClient;
+const providerApi = () => `/api/provider/${activeProviderId}`;
 const safeStorage = {
   get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* abaikan */ } },
@@ -143,7 +146,7 @@ function joinRoom() {
       msg.chat.forEach((m) => renderChat(m, true));
       if (!joinedOnce) {
         applyState(msg.state);
-        loadSections();
+        loadProviders().then(loadSections);
       }
       joinedOnce = true;
       $('chat-toggle').classList.remove('hidden');
@@ -378,9 +381,28 @@ function showView(name) {
 }
 $('detail-back').addEventListener('click', () => showView('browse'));
 
+async function loadProviders() {
+  try {
+    const data = await fetch('/api/providers').then((r) => r.json());
+    const sel = $('provider-select');
+    sel.innerHTML = data.providers.map((p) =>
+      `<option value="${p.id}">${p.name}</option>`).join('');
+    if (!data.providers.some((p) => p.id === activeProviderId)) {
+      activeProviderId = data.providers[0].id;
+    }
+    sel.value = activeProviderId;
+    sel.addEventListener('change', () => {
+      activeProviderId = sel.value;
+      localStorage.setItem('provider', activeProviderId);
+      showView('browse');
+      loadSections();
+    });
+  } catch { /* satu provider bawaan tetap jalan */ }
+}
+
 async function loadSections() {
   try {
-    const data = await fetch('/api/provider/moviebox/sections').then((r) => r.json());
+    const data = await fetch(`${providerApi()}/sections`).then((r) => r.json());
     const box = $('sections');
     box.innerHTML = '';
     data.sections.forEach((section, index) => {
@@ -420,8 +442,8 @@ async function loadBrowse(append) {
   if (!append) $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>';
   const page = append ? browseMode.page + 1 : browseMode.page;
   const url = browseMode.kind === 'search'
-    ? `/api/provider/moviebox/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
-    : `/api/provider/moviebox/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
+    ? `${providerApi()}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
+    : `${providerApi()}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
   try {
     const data = await fetch(url).then((r) => r.json());
     if (seq !== browseSeq) return;
@@ -469,7 +491,7 @@ async function openDetail(item) {
   body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
   let detail;
   try {
-    detail = await fetch(`/api/provider/moviebox/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
+    detail = await fetch(`${providerApi()}/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
       .then((r) => r.json());
     if (seq !== detailSeq) return;
     if (detail.error) throw new Error(detail.error);
@@ -505,8 +527,13 @@ async function openDetail(item) {
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
     sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
-      const data = { sources: await activeProvider().sources(
-        detail.id, detail.detailPath, se, ep) };
+      const client = window.Providers && window.Providers.get(activeProviderId);
+      const data = client
+        ? { sources: await client.sources(detail.id, detail.detailPath, se, ep),
+            captions: client.lastCaptions || [] }
+        : await fetch(`${providerApi()}/sources?id=${encodeURIComponent(detail.id)}` +
+            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${se}&ep=${ep}`)
+            .then((r) => r.json());
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
       if (!data.sources.length) {
@@ -528,7 +555,7 @@ async function openDetail(item) {
       const pathRank = (s) => (extOf(s) === 'mpd' && s.via === 'proksi' ? 0
         : extOf(s) === 'mpd' ? 2 : s.via === 'langsung' ? 1 : 3);
       data.sources.sort((a, b) => pathRank(a) - pathRank(b));
-      const captions = (activeProvider().lastCaptions || []).slice()
+      const captions = (data.captions || []).slice()
         .sort((a, b) => (/indo/i.test(b.lang) ? 1 : 0) - (/indo/i.test(a.lang) ? 1 : 0));
       const sel = $('subtitle-select');
       sel.innerHTML = '<option value="">Mati</option>' + captions.map((c) =>

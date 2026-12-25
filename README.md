@@ -37,6 +37,25 @@ provider klien bila sumbernya harus diambil dari browser pengguna, lalu
 daftarkan. Provider bawaan: MovieBox (`providers/moviebox.js` +
 `public/moviebox-client.js`, subtitle `extCaptions` ikut dibawa).
 
+### Provider custom lewat env Koyeb
+
+Tanpa ubah kode, sumber kedua bisa ditambah dari env:
+
+```text
+CUSTOM_PROVIDER_NAME=Sumberku
+CUSTOM_PROVIDER_URL=https://api.contoh.example
+```
+
+API itu wajib menyediakan JSON: `GET /sections` → `{sections:[{key,name}]}`,
+`GET /home?section=&page=` dan `GET /search?q=&page=` →
+`{items:[{id,title,poster,year,type,rating,detailPath}]}`,
+`GET /detail?detailPath=` →
+`{id,title,poster,year,rating,description,type,detailPath,episodes:[{se,ep,name}]}`,
+`GET /sources?id=&detailPath=&se=&ep=` →
+`{sources:[{label,quality,codec,url,headers}],captions:[{lang,url}]}`.
+Sesudah env diisi dan redeploy, provider muncul di pemilih **Sumber**
+di aplikasi. `EXTENSION_REPOS` tetap hanya katalog plugin, bukan sumber putar.
+
 ## Menjalankan lokal
 
 ```bash
