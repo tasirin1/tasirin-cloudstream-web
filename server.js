@@ -787,6 +787,8 @@ function createAppServer(options = {}) {
             quality: Math.max(0, parseInt(msg.meta.quality, 10) || 0),
             kind: cleanText(msg.meta.kind, 20),
             ext: cleanText(msg.meta.ext, 10),
+            captionUrl: isHttpUrl(msg.meta.captionUrl) ? String(msg.meta.captionUrl).slice(0, 2000) : '',
+            captionLang: cleanText(msg.meta.captionLang, 40),
             mode: msg.meta.mode === 'langsung' ? 'langsung' : 'proksi',
           } : null;
           room.hostId = joined.id;

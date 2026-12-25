@@ -258,6 +258,42 @@ function loadVideo(url, extHint = '') {
   }
 }
 
+let captionBlobUrl = '';
+async function applyCaption(caption) {
+  for (const track of [...player.querySelectorAll('track')]) track.remove();
+  if (captionBlobUrl) { URL.revokeObjectURL(captionBlobUrl); captionBlobUrl = ''; }
+  if (!caption || !caption.url) return;
+  try {
+    // Lewat proksi server: CDN subtitle belum tentu mengizinkan CORS.
+    const registered = await fetch('/api/movie/register-source', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: caption.url }),
+    }).then((r) => r.json());
+    if (!registered.url) return;
+    let text = await fetch(registered.url).then((r) => r.text());
+    if (!/^WEBVTT/.test(text.trim())) {
+      // SRT -> WebVTT
+      text = 'WEBVTT\n\n' + text.replace(/\r+/g, '')
+        .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+    }
+    captionBlobUrl = URL.createObjectURL(
+      new Blob([text], { type: 'text/vtt' }));
+    const track = document.createElement('track');
+    track.kind = 'subtitles';
+    track.label = caption.lang || 'Subtitle';
+    track.srclang = /indo/i.test(caption.lang || '') ? 'id' : 'en';
+    track.src = captionBlobUrl;
+    track.default = true;
+    player.appendChild(track);
+    if (player.textTracks[0]) player.textTracks[0].mode = 'showing';
+  } catch { /* subtitle gagal tidak mengganggu putar */ }
+}
+function selectedCaption() {
+  const sel = $('subtitle-select');
+  const opt = sel && sel.selectedOptions[0];
+  return opt && opt.value ? { lang: opt.textContent, url: opt.value } : null;
+}
+
 let lastRemoteState = null;
 async function applyState(state) {
   if (!state || !state.url) return;
@@ -298,6 +334,9 @@ async function applyState(state) {
     if (seq !== applySeq) return;
   }
   loadVideo(state.url, (state.meta && (state.meta.ext || state.meta.kind)) || '');
+  if (state.meta && state.meta.captionUrl) {
+    applyCaption({ lang: state.meta.captionLang || '', url: state.meta.captionUrl });
+  }
   currentTitle = state.title || '';
   $('now-playing').textContent = state.by
     ? `Diputar ${state.by}: ${state.title || state.url}`
@@ -486,6 +525,12 @@ async function openDetail(item) {
       const pathRank = (s) => (extOf(s) === 'mpd' && s.via === 'proksi' ? 0
         : extOf(s) === 'mpd' ? 2 : s.via === 'langsung' ? 1 : 3);
       data.sources.sort((a, b) => pathRank(a) - pathRank(b));
+      const captions = (window.MovieBoxClient.lastCaptions || []).slice()
+        .sort((a, b) => (/indo/i.test(b.lang) ? 1 : 0) - (/indo/i.test(a.lang) ? 1 : 0));
+      const sel = $('subtitle-select');
+      sel.innerHTML = '<option value="">Mati</option>' + captions.map((c) =>
+        `<option value="${c.url.replace(/"/g, '&quot;')}">${c.lang}</option>`).join('');
+      if (captions.length) sel.selectedIndex = 1;
       const heading = document.createElement('h3');
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
@@ -518,6 +563,7 @@ async function openDetail(item) {
         holdRemote(1500);
         currentUrl = null;
         loadVideo(url, source.ext || '');
+        applyCaption(selectedCaption());
         player.play().catch(() => {});
         currentTitle = `${detail.title} ${label} [${source.label}]`;
         amHost = true;
@@ -574,7 +620,9 @@ async function openDetail(item) {
               label: source.label, quality: source.quality,
               kind: source.kind || '', mode: source.via,
               ext: source.ext || String(source.url || '').toLowerCase()
-                .split('?')[0].split('.').pop() },
+                .split('?')[0].split('.').pop(),
+              captionUrl: (selectedCaption() || {}).url || '',
+              captionLang: (selectedCaption() || {}).lang || '' },
           });
           syncUrl();
         };
@@ -633,6 +681,7 @@ async function openDetail(item) {
   }
 }
 
+$('subtitle-select').addEventListener('change', () => applyCaption(selectedCaption()));
 $('stop-playing').addEventListener('click', () => {
   applySeq++;
   if (attemptCleanup) attemptCleanup();

@@ -259,6 +259,16 @@ window.MovieBoxClient = (() => {
     }
   }
 
+  const captions = [];
+  function addCaptions(list) {
+    for (const c of (list || []).filter(Boolean)) {
+      const url = String(c.url || '');
+      if (!/^https?:\/\//i.test(url)) continue;
+      const lang = String(c.language || c.lanName || c.lan || 'Unknown');
+      if (!captions.some((x) => x.url === url)) captions.push({ lang, url });
+    }
+  }
+
   async function mobileSources(wanted, se, ep, add) {
     await mobileToken();
     for (const dub of wanted) {
@@ -283,6 +293,7 @@ window.MovieBoxClient = (() => {
       const chosen = list.filter((item) => codes.includes(item.episode || 0));
       for (const item of chosen.length ? chosen : (se === 0 && ep === 0 ? list : [])) {
         add(item.resourceLink || item.url, item.resolution || 0, dub.label, '');
+        addCaptions(item.extCaptions);
       }
       const collect = async (s, e, extra = '') => {
         const play = await mobileData(
@@ -291,6 +302,19 @@ window.MovieBoxClient = (() => {
         let found = 0;
         let h264 = 0;
         for (const stream of ((play && play.streams) || []).filter(Boolean)) {
+          addCaptions(stream.extCaptions);
+          if (!captions.length && stream.id) {
+            // Subtitle per stream, sama seperti provider Android.
+            for (const path of [
+              `/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${encodeURIComponent(dub.id)}&streamId=${encodeURIComponent(stream.id)}`,
+              `/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${encodeURIComponent(dub.id)}&resourceId=${encodeURIComponent(stream.id)}`,
+              `/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${encodeURIComponent(dub.id)}&resourceId=${encodeURIComponent(stream.id)}&episode=${e}`,
+            ]) {
+              const cap = await mobileData(path).catch(() => null);
+              addCaptions(cap && cap.extCaptions);
+              if (captions.length) break;
+            }
+          }
           const qualities = String(stream.resolutions || '').split(',')
             .map((q) => parseInt(q, 10)).filter((q) => q > 0);
           for (const quality of qualities.length ? qualities : [0]) {
@@ -343,6 +367,8 @@ window.MovieBoxClient = (() => {
     };
     // 1. API mobile langsung dari browser pengguna (IP wilayah diterima).
     diag = [];
+    captions.length = 0;
+    window.MovieBoxClient.lastCaptions = [];
     await mobileSources(wanted, se, ep, add).catch(() => null);
     diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
     // 2. Server (MovieBoxWeb + header signCookie lewat proksi).
@@ -369,7 +395,8 @@ window.MovieBoxClient = (() => {
         }
       }
     }
-    diag.push(`akhir:${out.length}`);
+    diag.push(`akhir:${out.length} sub:${captions.length}`);
+    window.MovieBoxClient.lastCaptions = captions.slice();
     diag.push(out.slice(0, 6).map((x) =>
       `${String(x.url).toLowerCase().split('?')[0].split('.').pop()}/${x.codec || '?'}/${x.quality}`).join(','));
     window.MovieBoxClient.lastDiag = diag.join(' · ').slice(0, 400);
