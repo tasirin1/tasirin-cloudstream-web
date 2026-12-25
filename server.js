@@ -8,6 +8,8 @@ const crypto = require('crypto');
 const moviebox = require('./moviebox');
 const { ProxyAgent } = require('undici');
 const warpDispatcher = process.env.WARP_PROXY ? new ProxyAgent(process.env.WARP_PROXY) : undefined;
+const VERSION = require('./package.json').version;
+const STARTED_AT = Date.now();
 
 const DEFAULT_REPOS = [
   'https://raw.githubusercontent.com/tasirin1/moviebox-tasirin/main/repo.json',
@@ -200,6 +202,20 @@ function createAppServer(options = {}) {
     );
     next();
   });
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api/') || req.path.startsWith('/api/stream/')) {
+      next();
+      return;
+    }
+    const started = Date.now();
+    res.on('finish', () => {
+      logEvent('http', {
+        method: req.method, path: req.path, status: res.statusCode,
+        durationMs: Date.now() - started,
+      });
+    });
+    next();
+  });
   app.use(express.static(path.join(__dirname, 'public'), {
     setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
   }));
@@ -208,6 +224,16 @@ function createAppServer(options = {}) {
   // /healthz (lastStreams/lastSources) dan console, tanpa nilai rahasia.
   const lastStreams = [];
   const lastSources = [];
+  const lastEvents = [];
+  // Log terstruktur satu baris JSON per kejadian: console (log Koyeb)
+  // + 100 terakhir di /healthz. Tanpa URL bertanda tangan/secret/IP utuh.
+  function logEvent(event, fields = {}) {
+    const record = { at: new Date().toISOString(), event, ...fields };
+    lastEvents.unshift(record);
+    if (lastEvents.length > 100) lastEvents.length = 100;
+    console.log(`[log] ${JSON.stringify(record)}`);
+    return record;
+  }
   function hostOf(url) {
     try { return new URL(url).hostname; } catch { return ''; }
   }
@@ -231,6 +257,8 @@ function createAppServer(options = {}) {
     const list = (sources || []).slice(0, 50).map((x) => ({
       label: cleanText(x.label, 60), codec: cleanText(x.codec, 30),
       quality: Number(x.quality) || 0, via: cleanText(x.via || via, 30),
+      ext: cleanText(x.ext || String(x.url || '').toLowerCase()
+        .split('?')[0].split('.').pop(), 10),
     }));
     const byVia = {};
     for (const x of list) byVia[x.via] = (byVia[x.via] || 0) + 1;
@@ -245,13 +273,33 @@ function createAppServer(options = {}) {
   }
 
   app.get('/healthz', (req, res) => res.json({
-    ok: true, lastStream: lastStreams[0] || null, lastStreams, lastSources,
+    ok: true, version: VERSION,
+    uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
+    rooms: rooms.size,
+    members: [...rooms.values()].reduce((n, r) => n + r.members.size, 0),
+    warpProxy: Boolean(warpDispatcher),
+    lastStream: lastStreams[0] || null, lastStreams, lastSources, lastEvents,
   }));
   // Browser melaporkan sumber fallback-nya supaya ikut tercatat.
   app.post('/api/movie/sources-log', express.json({ limit: '16kb' }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const sources = Array.isArray(body.sources) ? body.sources : [];
-    noteSources('browser', sources.map((x) => ({ ...x, via: 'browser' })));
+    noteSources('browser', sources.map((x) => ({ ...x, via: 'browser' })),
+      { diag: cleanText(body.diag, 500) });
+    res.json({ ok: true });
+  });
+  // Browser melaporkan hasil putar (berhasil/gagal + probe URL).
+  app.post('/api/movie/play-log', express.json({ limit: '16kb' }), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    logEvent('play', {
+      ok: body.ok === true,
+      label: cleanText(body.label, 60), codec: cleanText(body.codec, 30),
+      quality: Number(body.quality) || 0, ext: cleanText(body.ext, 10),
+      via: cleanText(body.via, 20), origin: cleanText(body.origin, 20),
+      title: cleanText(body.title, 120),
+      probe: cleanText(body.probe, 200),
+      error: cleanText(body.error, 200),
+    });
     res.json({ ok: true });
   });
 
@@ -260,8 +308,14 @@ function createAppServer(options = {}) {
   app.get('/api/catalog', async (req, res) => {
     const now = Date.now();
     if (!catalogCache || now - catalogCacheAt > CATALOG_TTL_MS) {
+      const started = Date.now();
       catalogCache = await fetchCatalog(repos, fetchFn);
       catalogCacheAt = now;
+      logEvent('catalog', {
+        plugins: (catalogCache.plugins || []).length,
+        errors: (catalogCache.errors || []).map((e) => cleanText(e.error, 160)),
+        durationMs: Date.now() - started,
+      });
     }
     res.json(catalogCache);
   });
@@ -282,9 +336,23 @@ function createAppServer(options = {}) {
     return value;
   }
   const movieRoute = (fn) => async (req, res) => {
+    const started = Date.now();
     try {
-      res.json(await fn(req));
+      const data = await fn(req);
+      const count = Array.isArray(data && data.items) ? data.items.length
+        : Array.isArray(data && data.sources) ? data.sources.length
+        : Array.isArray(data && data.episodes) ? data.episodes.length : undefined;
+      logEvent('movie', {
+        path: req.path, durationMs: Date.now() - started,
+        ...(count === undefined ? {} : { count }),
+        ...(data && data.title ? { title: cleanText(data.title, 80) } : {}),
+      });
+      res.json(data);
     } catch (err) {
+      logEvent('movie-error', {
+        path: req.path, durationMs: Date.now() - started,
+        error: cleanText(err.message || err, 300),
+      });
       res.status(502).json({ error: String(err.message || err) });
     }
   };
@@ -378,7 +446,7 @@ function createAppServer(options = {}) {
       : await cached(`sources:${id}:${detailPath}:${se}:${ep}`, 5 * 60 * 1000,
         async () => { fromCache = false; return moviebox.sources(id, detailPath, se, ep); });
     if (fresh) fromCache = false;
-    noteSources('server', sources, { id, detailPath, se, ep, cached: fromCache });
+    noteSources('server', sources, { id, detailPath, se, ep, cached: fromCache, fresh });
     return {
       sources: sources.map((s) => {
         const kind = sourceKind(s);
@@ -496,15 +564,21 @@ function createAppServer(options = {}) {
     }
     const reader = upstream.body.getReader();
     req.on('close', () => reader.cancel().catch(() => {}));
+    let bytes = 0;
+    const streamStarted = Date.now();
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        bytes += value.length;
         if (!res.write(Buffer.from(value))) {
           await new Promise((resolve) => res.once('drain', resolve));
         }
       }
     } catch { /* klien putus di tengah */ }
+    logEvent('stream-end', {
+      host: hostOf(entry.url), bytes, durationMs: Date.now() - streamStarted,
+    });
     res.end();
   });
 
@@ -596,6 +670,7 @@ function createAppServer(options = {}) {
           { type: 'chat', message: { system: true, text: `${name} bergabung`, at: Date.now() } },
           ws
         );
+        logEvent('room-join', { room: code, name, members: room.members.size });
         return;
       }
 
@@ -670,6 +745,13 @@ function createAppServer(options = {}) {
         }
         state.updatedAt = now;
         state.by = name;
+        if (msg.action !== 'anchor') {
+          logEvent('room-sync', {
+            room: room.code, name, action: msg.action,
+            title: cleanText(state.title, 80), position: Math.round(state.position),
+            ...(state.meta ? { label: state.meta.label, quality: state.meta.quality, mode: state.meta.mode } : {}),
+          });
+        }
         broadcast(room, {
           type: 'sync', action: msg.action, hostId: room.hostId,
           state: publicState(state, now),
@@ -680,6 +762,7 @@ function createAppServer(options = {}) {
     ws.on('close', () => {
       if (!joined) return;
       const { room, id, name } = joined;
+      logEvent('room-leave', { room: room.code, name, members: room.members.size - 1 });
       room.members.delete(id);
       if (room.members.size === 0) {
         rooms.delete(room.code);
@@ -711,9 +794,17 @@ function createAppServer(options = {}) {
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;
   const { server } = createAppServer();
+  process.on('unhandledRejection', (err) => {
+    console.log(`[log] ${JSON.stringify({ at: new Date().toISOString(), event: 'unhandled-rejection', error: String(err && err.message || err).slice(0, 500) })}`);
+  });
+  process.on('uncaughtException', (err) => {
+    console.log(`[log] ${JSON.stringify({ at: new Date().toISOString(), event: 'uncaught-exception', error: String(err && err.message || err).slice(0, 500) })}`);
+    process.exit(1);
+  });
   server.listen(port, () => {
-    console.log(`Tasirin Streaming jalan di port ${port}`);
+    console.log(`Tasirin Streaming v${VERSION} jalan di port ${port} (node ${process.version})`);
     console.log(`Repository ekstensi: ${parseRepos(process.env.EXTENSION_REPOS).join(', ')}`);
+    console.log(`WARP proxy: ${warpDispatcher ? 'aktif (WARP_PROXY terisi)' : 'mati'}`);
   });
 }
 

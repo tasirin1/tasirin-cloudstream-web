@@ -376,6 +376,7 @@ window.MovieBoxClient = (() => {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sources: out.map((x) => ({
         label: x.label, codec: x.codec, quality: x.quality, via: x.origin || 'browser',
+        ext: String(x.url || '').toLowerCase().split('?')[0].split('.').pop(),
       })), diag: window.MovieBoxClient.lastDiag }),
     }).catch(() => {});
     const rank = (s) => (/indonesian dub/i.test(s.label) ? 0 : /original/i.test(s.label) ? 1 : 2);

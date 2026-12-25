@@ -493,6 +493,18 @@ async function openDetail(item) {
         amHost = true;
         $('now-playing').textContent = `Diputar buat room: ${currentTitle}`;
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        const reportPlay = (ok, probe = '', error = '') => {
+          fetch('/api/movie/play-log', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ok, label: source.label, codec: source.codec || '',
+              quality: source.quality || 0,
+              ext: String(source.url || '').toLowerCase().split('?')[0].split('.').pop(),
+              via: source.via || '', origin: source.origin || '',
+              title: `${detail.title} ${label}`, probe, error,
+            }),
+          }).catch(() => {});
+        };
         const onError = () => {
           if (seq !== applySeq) return;
           cleanup();
@@ -504,11 +516,13 @@ async function openDetail(item) {
           fetch(url, { headers: { Range: 'bytes=0-2047' } })
             .then(async (r) => {
               const buf = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
-              $('now-playing').textContent +=
-                ` (probe: HTTP ${r.status} ${r.headers.get('content-type') || '?'} ${buf.byteLength}B)`;
+              const probe = `HTTP ${r.status} ${r.headers.get('content-type') || '?'} ${buf.byteLength}B`;
+              $('now-playing').textContent += ` (probe: ${probe})`;
+              reportPlay(false, probe, 'gagal diputar');
             })
             .catch((err) => {
               $('now-playing').textContent += ` (probe: ${err.message})`;
+              reportPlay(false, err.message, 'gagal diputar');
             });
           document.body.classList.remove('playing');
           player.playbackRate = 1;
@@ -517,6 +531,7 @@ async function openDetail(item) {
         const onReady = () => {
           if (seq !== applySeq) return;
           cleanup();
+          reportPlay(true);
           document.body.classList.add('playing');
           const syncUrl = () => sendSync('url', {
             url,
