@@ -609,8 +609,8 @@ function createAppServer(options = {}) {
     const q = cleanText(req.query.q, 100);
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     if (!q) return { items: [] };
-    return cached(`${provider.id}:search:${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
-      items: (await provider.search(q, page) || []).slice(0, 100),
+    return cached(`${provider.id}:search:${req.query.adult === '1' ? '18:' : ''}${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
+      items: (await provider.search(q, page, req.query.adult === '1') || []).slice(0, 100),
     }));
   }));
   app.get(['/api/movie/detail', '/api/provider/:provider/detail'], rateLimit('movie', 300), requireRoomToken, movieRoute((req) => {

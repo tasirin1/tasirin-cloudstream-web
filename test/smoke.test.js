@@ -447,3 +447,10 @@ test('audit maraton: poster cap, token header, domain player divalidasi', () => 
   assert.match(mb, /assertPublicHttps/);
   assert.match(server, /img-src 'self' data: blob:/);
 });
+
+test('mode 18+: tombol sidebar + saringan dewasa hanya lepas saat adult', () => {
+  const fs = require('fs');
+  assert.match(fs.readFileSync('public/index.html', 'utf8'), /id="toggle-adult"/);
+  assert.match(fs.readFileSync('public/app.js', 'utf8'), /ADULT_SECTIONS/);
+  assert.match(fs.readFileSync('moviebox.js', 'utf8'), /!adult && item\.isPornographic/);
+});

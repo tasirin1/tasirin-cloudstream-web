@@ -12,7 +12,7 @@ module.exports = {
   types: ['Movie', 'TvSeries'],
   sections: () => moviebox.SECTIONS.map(([key, name]) => ({ key, name })),
   home: (section, page) => moviebox.home(section, page),
-  search: (query, page) => moviebox.search(query, page),
+  search: (query, page, adult) => moviebox.search(query, page, adult),
   detail: (detailPath) => moviebox.detail(detailPath),
   // loadLinks ala CloudStream: daftar sumber putar + header-nya.
   loadLinks: (id, detailPath, se, ep) => moviebox.sources(id, detailPath, se, ep),

@@ -401,12 +401,12 @@ const WESTERN_COUNTRIES = new Set([
   'greece', 'czech', 'romania', 'hungary', 'iceland', 'russia', 'ukraine',
 ]);
 
-function allowedContent(item, strictWestern = false) {
+function allowedContent(item, strictWestern = false, adult = false) {
   const title = String(item.title || item.name || '').trim();
-  if (!title || item.isPornographic) return false;
+  if (!title || (!adult && item.isPornographic)) return false;
   const country = String(item.countryName || '').trim().toLowerCase();
   const hay = `${title} ${country} ${item.genre || ''}`.toLowerCase();
-  if (['porn', 'xxx', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w))) return false;
+  if (!adult && ['porn', 'xxx', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w))) return false;
   const indiaJunk = ['india', 'pakistan', 'bangladesh', 'nepal', 'sri lanka', 'bollywood',
     'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'punjabi', 'bhojpuri', 'marathi', 'gujarati'];
   if (indiaJunk.some((w) => hay.includes(w))) return false;
@@ -415,11 +415,11 @@ function allowedContent(item, strictWestern = false) {
   return true;
 }
 
-function toItem(item, { filterContent = true, strictWestern = false } = {}) {
+function toItem(item, { filterContent = true, strictWestern = false, adult = false } = {}) {
   if (!item || !item.subjectId) return null;
   const title = String(item.title || item.name || '').trim();
   if (!title) return null;
-  if (filterContent && !allowedContent(item, strictWestern)) return null;
+  if (filterContent && !allowedContent(item, strictWestern, adult)) return null;
   return {
     id: String(item.subjectId),
     title,
@@ -533,12 +533,12 @@ async function mobileHome(sectionKey, page = 1) {
   return list;
 }
 
-async function mobileSearch(query, page = 1) {
+async function mobileSearch(query, page = 1, adult = false) {
   const data = await dataOf('/wefeed-mobile-bff/subject-api/search/v2', {
     method: 'POST',
     body: { page, perPage: 20, keyword: query },
   });
-  return toItems(subjectsOf(data));
+  return toItems(subjectsOf(data), { adult });
 }
 
 
@@ -549,10 +549,10 @@ async function home(sectionKey, page = 1) {
   try { const list = await mobileHome(sectionKey, page); if (list.length) return list; } catch {}
   return h5Home(sectionKey, page);
 }
-async function search(query, page = 1) {
-  try { const list = await mobileSearch(query, page); if (list.length) return list; } catch {}
+async function search(query, page = 1, adult = false) {
+  try { const list = await mobileSearch(query, page, adult); if (list.length) return list; } catch {}
   const data = await h5Request('/wefeed-h5api-bff/subject/search', { method: 'POST', body: { keyword: query, page, perPage: 20 } });
-  return toItems(data && data.items);
+  return toItems(data && data.items, { adult });
 }
 
 // detailPath di sini = subjectId (kunci item dari home/search). Slug lama

@@ -647,6 +647,34 @@ async function loadProviders() {
   } catch { /* satu provider bawaan tetap jalan */ }
 }
 
+let adultMode = false;
+const ADULT_SECTIONS = [
+  ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
+  ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],
+];
+function renderAdultSections() {
+  const box = $('sections');
+  box.innerHTML = '';
+  ADULT_SECTIONS.forEach(([query, name], index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = name;
+    if (index === 0) btn.classList.add('active');
+    btn.addEventListener('click', () => {
+      box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      browseMode = { kind: 'search', key: query, name, page: 1,
+        providerId: activeProviderId, adult: true };
+      loadBrowse(false);
+    });
+    box.appendChild(btn);
+  });
+  browseMode = { kind: 'search', key: ADULT_SECTIONS[0][0],
+    name: ADULT_SECTIONS[0][1], page: 1, providerId: activeProviderId,
+    adult: true };
+  loadBrowse(false);
+}
+
 async function loadSections() {
   renderHistory();
   const providerId = activeProviderId;
@@ -725,7 +753,7 @@ async function loadBrowse(append, manual = false) {
   const page = append ? browseMode.page + 1 : browseMode.page;
   const api = providerApi(browseMode.providerId || activeProviderId);
   const url = browseMode.kind === 'search'
-    ? `${api}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
+    ? `${api}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}${browseMode.adult ? '&adult=1' : ''}`
     : `${api}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
   try {
     const data = await apiFetch(url).then((r) => r.json());
@@ -1120,6 +1148,16 @@ $('open-history').addEventListener('click', () => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 $('sidebar-overlay').addEventListener('click', closeSidebar);
+$('toggle-adult').addEventListener('click', () => {
+  if (!adultMode && !confirm('Mode 18+ berisi film dewasa. Kamu sudah 18 tahun ke atas?')) return;
+  adultMode = !adultMode;
+  $('toggle-adult').textContent = adultMode ? '🔞 Mode 18+: Nyala' : '🔞 Mode 18+: Mati';
+  closeSidebar();
+  showView('browse');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (adultMode) renderAdultSections();
+  else loadSections();
+});
 
 $('sync-play').addEventListener('click', () => {
   if (lastRemoteState &&
