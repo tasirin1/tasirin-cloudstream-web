@@ -18,7 +18,7 @@ const SECTIONS = [['trending', '🔞 Trending Dunia 18+'],
   ...CATS.map((c) => [c.replace(/ /g, '-'),
     `🔞 ${c.replace(/\b\w/g, (x) => x.toUpperCase())} 18+`])];
 const apiGet = (path) => fetchPage(API, path, ['redtube.com'], 'redtube-api');
-const embedGet = (path) => fetchPage(EMBED, path, ['redtube.com'], 'redtube-embed');
+const embedGet = (path, budget) => fetchPage(EMBED, path, ['redtube.com'], 'redtube-embed', budget);
 function apiPath(search, page) {
   const q = new URLSearchParams({
     data: 'redtube.Videos.searchVideos', output: 'json',
@@ -103,7 +103,8 @@ module.exports = {
   },
   loadLinks: async (id, dp) => {
     const vid = validId(dp || id);
-    const html = await embedGet(`/?id=${vid}`);
+    const started = Date.now();
+    const html = await embedGet(`/?id=${vid}`, 45000);
     const { direct, endpoint, quality, ext } = mediaEndpoint(html);
     if (direct) {
       return { sources: [{ label: `RedTube ${ext === 'mp4' ? 'MP4' : 'HLS'} 🔞`,
@@ -123,7 +124,7 @@ module.exports = {
       return { sources: [], captions: [] };
     }
     return { sources: parseMediaJson(
-      await embedGet(ep.pathname + ep.search)), captions: [] };
+      await embedGet(ep.pathname + ep.search, 45000 - (Date.now() - started))), captions: [] };
   },
   _parseApi: parseApi, _mediaEndpoint: mediaEndpoint,
   _parseMediaJson: parseMediaJson, _sectionSearch: sectionSearch,

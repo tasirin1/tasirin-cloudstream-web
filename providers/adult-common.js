@@ -28,11 +28,11 @@ function decodeEntities(text) {
       NAMED[name.toLowerCase()] !== undefined ? NAMED[name.toLowerCase()] : m)
     .replace(/\s+/g, ' ').trim();
 }
-async function fetchPage(base, path, allowedHosts, label) {
+async function fetchPage(base, path, allowedHosts, label, budgetMs = 45000) {
   // Redirect manual per hop: host tujuan dicek SEBELUM request
   // dikirim, bukan sesudah diikuti (SSRF buta ke host internal).
   let current = base + path;
-  const deadline = Date.now() + 45000;
+  const deadline = Date.now() + Math.max(1000, Math.min(45000, budgetMs));
   let res = null;
   for (let hop = 0; hop < 5; hop++) {
     const target = new URL(current);

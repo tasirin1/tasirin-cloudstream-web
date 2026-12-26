@@ -417,12 +417,15 @@ window.MovieBoxClient = (() => {
     let timer = null;
     return Promise.race([
       inner,
-      new Promise((_, reject) => {
+      new Promise((resolve, reject) => {
         timer = setTimeout(() => {
           // Timeout membatalkan run aslinya, bukan cuma promise-nya:
           // run basi tidak menulis lastCaptions/diag/log sesudahnya.
           if (seq === sourcesSeq && sourcesAbort) sourcesAbort.abort();
-          reject(new Error('sumber timeout'));
+          if (ctx.outRef && ctx.outRef.length) {
+            window.MovieBoxClient.lastCaptions = ctx.captions.slice();
+            resolve(ctx.outRef);
+          } else reject(new Error('sumber timeout'));
         }, 45000);
       }),
     ]).finally(() => clearTimeout(timer));
@@ -447,6 +450,7 @@ window.MovieBoxClient = (() => {
     if (!wanted.length) wanted.push({ id: String(id), label: 'Original Audio', detailPath });
 
     const out = [];
+    ctx.outRef = out;
     const seen = new Set();
     const add = (url, quality, label, codec, headers) => {
       if (!playable(url)) return false;

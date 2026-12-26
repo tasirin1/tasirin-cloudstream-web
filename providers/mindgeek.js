@@ -13,7 +13,7 @@ function make(cfg) {
   const SECTIONS = [['trending', '🔞 Trending Dunia 18+'],
     ...CATS.map((c) => [c.replace(/ /g, '-'),
       `🔞 ${c.replace(/\b\w/g, (x) => x.toUpperCase())} 18+`])];
-  const get = (path) => fetchPage(cfg.base, path, cfg.hosts, cfg.id);
+  const get = (path, budget) => fetchPage(cfg.base, path, cfg.hosts, cfg.id, budget);
   function sectionPath(key, page) {
     const p = pageOf(page);
     if (!key || key === 'trending' ||
@@ -116,7 +116,8 @@ function make(cfg) {
       cfg.search(String(query || '').slice(0, 100), pageOf(page)))),
     detail: async (dp) => parseDetail(await get(detailUrl(dp)), dp),
     loadLinks: async (id, dp) => {
-      const html = await get(detailUrl(dp || id));
+      const started = Date.now();
+      const html = await get(detailUrl(dp || id), 45000);
       const { direct, endpoint, quality, ext } = mediaEndpoint(html);
       if (direct) {
         return { sources: [{ label: `${cfg.label} ${ext === 'mp4' ? 'MP4' : 'HLS'} 🔞`,
@@ -129,7 +130,7 @@ function make(cfg) {
       const ep = new URL(endpoint);
       if (!cfg.hosts.some((h) => ep.hostname === h ||
           ep.hostname.endsWith(`.${h}`))) return { sources: [], captions: [] };
-      return { sources: parseMediaJson(await get(ep.pathname + ep.search)),
+      return { sources: parseMediaJson(await get(ep.pathname + ep.search, 45000 - (Date.now() - started))),
         captions: [] };
     },
     _parseList: parseList, _parseDetail: parseDetail,

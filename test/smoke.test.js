@@ -1139,3 +1139,16 @@ test('audit loop2 dash linear, cache key, adult subject', async () => {
   assert.match(server,/rewriteDashManifest/);
   assert.match(server,/JSON\.stringify\(\[provider\.id,'home'/);
 });
+
+test('audit v0.20.90 dash linear, uri cap, token charset, reconnect host', () => {
+  const fs = require('node:fs');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.equal((server.match(/src\.toLowerCase\(\)/g) || []).length, 1);
+  assert.match(server, /registeredTotal > 2500/);
+  const mb = fs.readFileSync('moviebox.js', 'utf8');
+  assert.match(mb, /h5 && h5\.adult/);
+  assert.match(mb, /A-Za-z0-9\._~\+/);
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /joinedOnce && hostId === myId/);
+  assert.match(app, /hostStale/);
+});

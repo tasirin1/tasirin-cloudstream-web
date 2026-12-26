@@ -359,7 +359,7 @@ function setBearer(token, adult) {
   const value = typeof token === 'number' && Number.isFinite(token)
     ? String(token) : token;
   if (typeof value !== 'string' || !value || value.length > 4096 ||
-      /[\r\n\s]/.test(value)) return;
+      !/^[A-Za-z0-9._~+\/=-]+$/.test(value)) return;
   const mode = adult ? 'adult' : 'normal';
   bearers[mode] = value; bearerAt[mode] = Date.now();
 }
@@ -672,7 +672,7 @@ async function h5Request(path, { method = 'GET', body = null, refererPath = '' }
     if (xUser && (H5_HOSTS.has(finalHost) || finalHost.endsWith('.aoneroom.com'))) {
       try {
         const token = JSON.parse(xUser).token;
-        if (typeof token === 'string' && token && token.length <= 4096 && !/[\s\r\n]/.test(token)) h5Bearer = token;
+        if (typeof token === 'string' && token && token.length <= 4096 && /^[A-Za-z0-9._~+\/=-]+$/.test(token)) h5Bearer = token;
       } catch {}
     }
     const root = await readJsonCapped(response);
@@ -1010,8 +1010,8 @@ function captureGuest(headers, hostname) {
   if (!raw) return;
   try {
     const token = JSON.parse(raw).token;
-    if (typeof token === 'string' && token && token.length <= 4096) guestToken = token;
-  } catch { if (raw.trim() && raw.trim().length <= 4096) guestToken = raw.trim(); }
+    if (typeof token === 'string' && token && token.length <= 4096 && /^[A-Za-z0-9._~+\/=-]+$/.test(token)) guestToken = token;
+  } catch { if (/^[A-Za-z0-9._~+\/=-]{1,4096}$/.test(raw.trim())) guestToken = raw.trim(); }
 }
 async function resolvePlayerDomain() {
   if (playerDomain && Date.now() - playerDomainAt < 10 * 60 * 1000) return playerDomain;
@@ -1085,7 +1085,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   // adult=1, dan flag-nya diteruskan ke meta stream server.
   const detailKnown = Boolean((h5 && (h5.id || h5.title)) ||
     (info && (info.title || info.name || info.subjectId)));
-  const knownAdult = Boolean(isAdultSubject(h5) || isAdultSubject(info));
+  const knownAdult = Boolean((h5 && h5.adult) || (info && info.adult) || isAdultSubject(h5) || isAdultSubject(info));
   // Fail-closed: detail gagal total = status dewasa tak diketahui,
   // jangan keluarkan sumber di mode normal.
   if (!detailKnown && !adultAllowed) throw new Error('status konten tidak diketahui');

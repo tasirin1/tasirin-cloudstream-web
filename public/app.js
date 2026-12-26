@@ -228,7 +228,15 @@ function loadPoster(img) {
     return;
   }
   posterBlob(url).then((blobUrl) => {
-    if (!blobUrl) { markThumb(img, 'fail'); return; }
+    if (!blobUrl) {
+      const tries = Number(img.dataset.posterRetry || 0);
+      if (img.isConnected && tries < 5) {
+        img.dataset.posterRetry = String(tries + 1);
+        setTimeout(() => { if (img.isConnected && !img.src) loadPoster(img); }, 3000);
+        return;
+      }
+      markThumb(img, 'fail'); return;
+    }
     // Grid sudah berganti: fetch poster ini tetap sukses, hitung ok
     // (dulu sukses yang lepas DOM hilang sedangkan gagal tetap
     // terhitung, jadi rasio thumbnail bias ke gagal).
@@ -293,6 +301,9 @@ let amHost = false;
 let hostSyncedUrl = '';
 let myId = '';
 let hostId = '';
+let lastAnchorAt = 0;
+let lastAnchorPos = -1;
+let lastAnchorServerTime = 0;
 // Offset jam klien->server dari ping/pong (sampel RTT terkecil).
 let clockOffsetMs = 0;
 let bestRttMs = Infinity;
@@ -319,6 +330,18 @@ function targetPosition(state, capDuration = 0) {
 // Koreksi drift: >2 detik seek, 0,3-2 detik playbackRate halus,
 // di bawah 0,3 detik kecepatan normal.
 function correctDrift(state, allowSeek = true) {
+  if (!amHost && state && state.playing && state.serverTime) {
+    // Host buffering: posisi anchor beku tapi serverTime maju ->
+    // jeda penonton, jangan seek mundur berulang tiap anchor.
+    if (Math.abs((Number(state.position)||0) - lastAnchorPos) < 0.01 &&
+        state.serverTime - lastAnchorServerTime > 4000) {
+      player.playbackRate = 1; if (!player.paused) player.pause(); return;
+    }
+    if (Math.abs((Number(state.position)||0) - lastAnchorPos) >= 0.01) {
+      lastAnchorPos = Number(state.position)||0;
+      lastAnchorServerTime = state.serverTime;
+    }
+  }
   if (!state || player.readyState < 1) return;
   if (!amHost && isStaleAnchor(state)) {
     // Anchor basi: berhenti rapi, jangan seek mundur berulang.
@@ -532,10 +555,10 @@ function joinRoom() {
       // Stop tertunda sudah dikirim: jangan muat lagi film lama.
       if (!stopPending) {
         const st = msg.state && typeof msg.state === 'object' ? msg.state : null;
-        if (st && !st.url && currentUrl && joinedOnce) {
+        if (st && !st.url && currentUrl && joinedOnce && hostId === myId) {
           // Room baru sesudah deploy/blip: film host lokal jangan
           // dihentikan state kosong; siarkan ulang sebagai host.
-          amHost = true; hostId = myId;
+          amHost = true;
           if (hostSyncedUrl === currentUrl || currentTitle) {
             sendSync('url', { url: currentUrl, title: currentTitle,
               playing: !player.paused, position: player.currentTime || 0,
@@ -780,8 +803,11 @@ async function readTextCapped(response, cap) {
   for (const chunk of chunks) { buf.set(chunk, off); off += chunk.length; }
   return new TextDecoder().decode(buf);
 }
+const captionInFlight = new Set();
 async function applyCaption(caption) {
   const url = (caption && caption.url) || '';
+  if (url && captionInFlight.has(url)) return;
+  if (url) captionInFlight.add(url);
   if (url === appliedCaptionUrl) return;
   // Naikkan seq + hapus track lama DULU, juga saat backoff, supaya
   // subtitle film lama tidak tampil dan request lama tidak menang.
@@ -789,7 +815,7 @@ async function applyCaption(caption) {
   clearCaptionTracks();
   appliedCaptionUrl = '__none__';
   const failed = captionFailures.get(url);
-  if (url && failed && Date.now() < failed.until) return; // backoff
+  if (url && failed && Date.now() < failed.until) { captionInFlight.delete(url); return; } // backoff
   if (!caption || !caption.url) { appliedCaptionUrl = ''; return; }
   try {
     // Lewat proksi server: CDN subtitle belum tentu mengizinkan CORS.
@@ -797,13 +823,13 @@ async function applyCaption(caption) {
       method: 'POST', headers: roomHeaders(),
       body: JSON.stringify({ url: caption.url }),
     }).then((r) => r.json());
-    if (seq !== captionSeq) return;
+    if (seq !== captionSeq) { captionInFlight.delete(url); return; }
     if (!registered.url) throw new Error(registered.error || 'subtitle gagal');
-    const response = await fetch(registered.url);
-    if (seq !== captionSeq) return;
+    const response = await fetch(registered.url, { signal: AbortSignal.timeout(15000) });
+    if (seq !== captionSeq) { captionInFlight.delete(url); return; }
     if (!response.ok) throw new Error(`subtitle ${response.status}`);
     let text = await readTextCapped(response, 2 * 1024 * 1024);
-    if (seq !== captionSeq) return;
+    if (seq !== captionSeq) { captionInFlight.delete(url); return; }
     if (!/^WEBVTT/.test(text.trim())) {
       // SRT -> WebVTT
       text = 'WEBVTT\n\n' + text.replace(/\r+/g, '')
@@ -822,8 +848,10 @@ async function applyCaption(caption) {
     // Hanya tandai terpasang sesudah benar-benar berhasil, supaya
     // anchor berikutnya boleh mencoba lagi bila tadi gagal.
     captionFailures.delete(url);
+    captionInFlight.delete(url);
     if (seq === captionSeq) appliedCaptionUrl = url;
   } catch {
+    captionInFlight.delete(url);
     if (seq === captionSeq) {
       appliedCaptionUrl = '__none__';
       const count = ((captionFailures.get(url) || {}).count || 0) + 1;
@@ -916,6 +944,7 @@ function applyRemoteCaption(state) {
 }
 async function applyState(state, action = '') {
   if (!state) return;
+  if (state.url) lastAnchorAt = Date.now();
   if (!state.url) {
     cancelAutoNext(true); sourcesSeq++; detailSeq++;
     const ss=$('subtitle-select'); if(ss){ss.innerHTML='';}
@@ -1007,6 +1036,7 @@ async function applyState(state, action = '') {
     $('now-playing').textContent =
       'Sumber host gagal diputar di browser ini. Tunggu host ganti sumber.';
   };
+  player.onerror = () => { if (player.error) playerErrorHandler(); };
   if (isPrivateUrl(state.url)) {
     failedStateKey = incomingKey;
     $('now-playing').textContent = 'URL host ditolak: alamat lokal/privat.';
@@ -1527,7 +1557,7 @@ async function openDetail(item, directPlay = false) {
     $('now-playing').textContent = 'Konten 18+ hanya di Mode 18+.';
     return;
   }
-  if (direct && !amHost && hostId && hostId !== myId) {
+  if (direct && !amHost && hostId && hostId !== myId && !hostStale()) {
     $('now-playing').textContent =
       'Kamu penonton dan host masih di room: yang ganti film host ya.';
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1700,7 +1730,7 @@ async function openDetail(item, directPlay = false) {
       const attempt = async (index, startAt = 0, wasPaused = false) => {
         cancelAutoNext();
         if (isAdult && !adultMode) return;
-        if (!amHost && hostId && hostId !== myId) {
+        if (!amHost && hostId && hostId !== myId && !hostStale()) {
           $('now-playing').textContent =
             'Kamu penonton dan host masih di room: yang ganti film host ya, ' +
             'termasuk sesudah host berhenti. Minta host memilih sumber ini.';
@@ -2098,7 +2128,8 @@ const fmtTime = (sec) => {
   const s = String(sec % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
-const canControl = () => amHost || !hostId || hostId === myId;
+const hostStale = () => Boolean(hostId && hostId !== myId && lastAnchorAt && Date.now() - lastAnchorAt > 120000);
+const canControl = () => amHost || !hostId || hostId === myId || hostStale();
 function setControlsHidden(hidden) {
   if (hidden) closeQualityMenu();
   $('player-wrap').classList.toggle('controls-hidden', hidden);

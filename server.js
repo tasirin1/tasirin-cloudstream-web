@@ -407,6 +407,7 @@ function rewriteDashManifest(text, base) {
   // berisi ribuan '<Location ' tanpa '>'. CDATA/entity/backslash
   // dinetralkan: isi BaseURL/Location dibuang, atribut absolut
   // dipotong jadi nama berkas di proksi.
+  const lower = src.toLowerCase();
   let out = ''; let i = 0;
   const src = String(text || '');
   while (i < src.length) {
@@ -431,7 +432,7 @@ function rewriteDashManifest(text, base) {
     const closing = /^<\//.test(tag);
     if (name === 'location' || name === 'utctiming') {
       if (!closing && !/\/>$/.test(tag)) {
-        const close = src.toLowerCase().indexOf(`</${name}`, gt);
+        const close = lower.indexOf(`</${name}`, gt);
         const closeGt = close < 0 ? -1 : src.indexOf('>', close);
         i = closeGt < 0 ? src.length : closeGt + 1;
       } else i = gt + 1;
@@ -441,7 +442,7 @@ function rewriteDashManifest(text, base) {
       if (!closing) {
         out += `<BaseURL>${base}</BaseURL>`;
         if (!/\/>$/.test(tag)) {
-          const close = src.toLowerCase().indexOf('</baseurl', gt);
+          const close = lower.indexOf('</baseurl', gt);
           const closeGt = close < 0 ? -1 : src.indexOf('>', close);
           i = closeGt < 0 ? src.length : closeGt + 1;
         } else i = gt + 1;
@@ -1762,6 +1763,7 @@ function createAppServer(options = {}) {
       };
       const out = [];
       let rejectPlaylist = false;
+      let registeredTotal = 0;
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) { out.push(line); continue; }
@@ -1777,6 +1779,7 @@ function createAppServer(options = {}) {
                 else dropLine = true;
                 return m;
               }
+              if (++registeredTotal > 2500) { rejectPlaylist = true; return m; }
               return `URI="${registerStream(target,
                 headersForHost(entry.headers, entry.url, target), entry.url, entry.meta || null)}"`;
             } catch {
@@ -1797,6 +1800,7 @@ function createAppServer(options = {}) {
             if (/^#EXTINF\b/.test(prev) || /^#EXT-X-STREAM-INF\b/.test(prev)) out.pop();
             continue;
           }
+          if (++registeredTotal > 2500) { rejectPlaylist = true; continue; }
           out.push(registerStream(target,
             headersForHost(entry.headers, entry.url, target), entry.url, entry.meta || null));
         } catch {
