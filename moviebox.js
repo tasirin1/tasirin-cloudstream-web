@@ -1296,7 +1296,10 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
       for (const signType of [1, 0]) {
         const data = await h5Request(`/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(dub.id)}&se=${encodeURIComponent(se)}&ep=${encodeURIComponent(ep)}&detailPath=${encodeURIComponent(slug)}&streamSignType=${signType}&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`, { refererPath: `movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&lang=id` }).catch((e) => { console.log('[log] ' + JSON.stringify({ event: 'h5-play', signType, error: String(e && e.message || e).slice(0, 120) })); return null; });
         const streams = Array.isArray(data && data.streams) ? data.streams : [];
-        console.log('[log] ' + JSON.stringify({ event: 'h5-play', signType, streams: streams.length }));
+        console.log('[log] ' + JSON.stringify({ event: 'h5-play', signType,
+          streams: streams.length,
+          hosts: streams.slice(0, 3).map((s) => { try { const u = new URL(s.url); return u.hostname + '/' + u.pathname.split('/').slice(1, 3).join('/'); } catch { return '?'; } }),
+          resolutions: streams.slice(0, 3).map((s) => String(s.resolutions || '').slice(0, 40)) }));
         for (const stream of streams.filter(Boolean).slice(0, 30)) {
           const qualities = String(stream.resolutions || '').split(',').map((q) => parseInt(q, 10)).filter((q) => q > 0).slice(0, 12);
           for (const quality of qualities.length ? qualities : [0]) add(stream.url, quality, dub.label, stream.codecName, { Referer: 'https://movie-box.co/' }, 'H5');
