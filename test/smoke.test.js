@@ -382,3 +382,9 @@ test('poster di-cache server dan error stream tercatat', () => {
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.match(app, /lastEngineError/);
 });
+
+test('semua tombol dikecilkan', () => {
+  const css = require('fs').readFileSync('public/style.css', 'utf8');
+  assert.match(css, /Semua tombol dikecilkan/);
+  assert.match(css, /button\{padding:\.22rem \.6rem;font-size:\.78rem;min-height:32px\}/);
+});
