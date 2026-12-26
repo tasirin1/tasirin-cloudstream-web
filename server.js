@@ -812,21 +812,40 @@ function createAppServer(options = {}) {
         res.status(404).json({ error: 'provider tidak dikenal' });
       }
     });
+  // Sections provider custom itu request upstream: cache 5 menit
+  // supaya home/pagination tidak memukul /sections tiap request
+  // dan kegagalannya tidak menggagalkan katalog yang ter-cache.
+  const sectionsCache = new Map();
+  async function sectionsOf(provider) {
+    const hit = sectionsCache.get(provider.id);
+    if (hit && hit.expires > Date.now()) return hit.sections;
+    const sections = ((await provider.sections()) || []).slice(0, 50);
+    if (sections.length) {
+      sectionsCache.set(provider.id,
+        { sections, expires: Date.now() + 5 * 60 * 1000 });
+    }
+    return sections;
+  }
+  const sectionAdult = (section) => Boolean(section &&
+    (section.adult || /^adult:/i.test(String(section.key || ''))));
   app.get(['/api/movie/sections', '/api/provider/:provider/sections'],
     rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => ({
-      // Sections tidak kena cap konkurensi (lokal/statis) dan
-      // section dewasa disembunyikan di mode normal.
-      sections: ((await providerOf(req).sections()) || []).slice(0, 50)
+      sections: (await sectionsOf(providerOf(req)))
         .filter((section) => req.query.adult === '1' ||
-          !(section && (section.adult ||
-            /^adult:/i.test(String(section.key || ''))))),
+          !sectionAdult(section)),
     })));
   app.get(['/api/movie/home', '/api/provider/:provider/home'], rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => {
     const provider = providerOf(req);
-    const firstSection = ((await provider.sections()) || [])[0];
-    const section = cleanText(req.query.section, 80) ||
-      (firstSection && firstSection.key) || '';
-    if (/^adult:/.test(section) && req.query.adult !== '1') {
+    const sections = await sectionsOf(provider).catch(() => []);
+    const wanted = cleanText(req.query.section, 80);
+    const chosen = sections.find((x) => x && x.key === wanted) ||
+      sections.find((x) => x && !sectionAdult(x)) || sections[0];
+    const section = wanted || (chosen && chosen.key) || '';
+    // Section ber-flag adult (key apa pun, mis. custom "midnight")
+    // tidak bisa dibuka langsung di mode normal.
+    if (req.query.adult !== '1' &&
+        (/^adult:/i.test(section) ||
+         sectionAdult(sections.find((x) => x && x.key === section)))) {
       throw new Error('section 18+ hanya di Mode 18+');
     }
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
@@ -2064,8 +2083,10 @@ function createAppServer(options = {}) {
           } : null);
           room.hostId = joined.id;
           room.hostSeenAt = now;
-          state.position = 0;
-          state.playing = true;
+          // Resume/quality-switch host: posisi+jeda awal ikut state,
+          // penonton tidak mulai dari 0 lalu seek besar 5 detik lagi.
+          state.position = position;
+          state.playing = msg.playing !== false;
         } else if (msg.action === 'play') {
           state.position = position;
           state.playing = true;

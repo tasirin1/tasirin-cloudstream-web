@@ -963,8 +963,8 @@ test('audit v0.20.85 parser: mediaDefinitions, href, poster, token', () => {
   const mb = require('../moviebox');
   assert.equal(mb._test.toItem({ subjectId: '1', title: { x: 1 } }), null);
   const custom = require('fs').readFileSync('providers/custom.js', 'utf8');
-  assert.match(custom, /adult: Boolean\(item\.adult \|\| item\.isPornographic\)/);
-  assert.match(custom, /adult: Boolean\(data\.adult \|\| data\.isPornographic\)/);
+  assert.match(custom, /boolOf\(item\.adult\)/);
+  assert.match(custom, /boolOf\(data\.adult\)/);
 });
 
 test('audit v0.20.85 server: cap per-IP, gerbang adult, meta, log, stream', async (t) => {
@@ -983,7 +983,7 @@ test('audit v0.20.85 server: cap per-IP, gerbang adult, meta, log, stream', asyn
   assert.equal(isPrivateHost('2606:4700:4700::1111'), false);
   const server = fs.readFileSync('server.js', 'utf8');
   assert.match(server, /Cache-hit\/in-flight di atas tidak kena cap/);
-  assert.match(server, /Sections tidak kena cap konkurensi/);
+  assert.match(server, /sectionsCache/);
   assert.match(server, /sumber 18\+ hanya di Mode 18\+/);
   assert.match(server, /derivedAdult/);
   assert.match(server, /\[tanpa-meta\]/);
@@ -1051,11 +1051,14 @@ test('audit v0.20.85 server: cap per-IP, gerbang adult, meta, log, stream', asyn
   let sync;
   try {
     const syncP = waitFor(b, 'sync');
-    a.send(JSON.stringify({ type: 'sync', action: 'url',
+    a.send(JSON.stringify({ type: 'sync', action: 'url', position: 123,
+      playing: false,
       url: sourcesAdult.sources[0].url, title: 'Judul Dewasa Rahasia' }));
     sync = await syncP;
   } finally { console.log = origLog; }
   assert.equal(sync.state.meta.adult, true);
+  assert.equal(sync.state.position, 123);
+  assert.equal(sync.state.playing, false);
   assert.ok(!lines.join('\n').includes('Judul Dewasa Rahasia'),
     'judul 18+ bocor ke log');
   // Play lalu stop seketika: stop tidak tertelan rate-limit.
@@ -1072,4 +1075,49 @@ test('audit v0.20.85 server: cap per-IP, gerbang adult, meta, log, stream', asyn
   a.send(JSON.stringify({ type: 'sync', action: 'stop', position: 10 }));
   const stop = await stopP;
   assert.equal(stop.state.url, '');
+});
+
+test('audit v0.20.86 section adult flag, poster attr, media bersarang, sync klien', async (t) => {
+  const { posterFromBlock, parseMediaDefinitions, mediaEndpointOf } =
+    require('../providers/adult-common');
+  // data-src placeholder tidak menelan src asli.
+  assert.equal(posterFromBlock(
+    '<img data-src="https://cdn.example.com/placeholder.jpg" ' +
+    'src="https://cdn.example.com/videos/real.jpg">'),
+    'https://cdn.example.com/videos/real.jpg');
+  // mediaDefinitions objek bersarang tetap terbaca; direct terbaik menang.
+  const nested = '{"format":"hls","videoUrl":"https://cdn.example.com/a.m3u8",' +
+    '"quality":240,"extra":{"x":1}}' +
+    '{"format":"mp4","videoUrl":"https://cdn.example.com/b.mp4","quality":1080}';
+  assert.equal(parseMediaDefinitions(nested).length, 2);
+  assert.equal(mediaEndpointOf(nested).ext, 'mp4');
+  assert.equal(mediaEndpointOf(nested).quality, 1080);
+  const app = require('node:fs').readFileSync('public/app.js', 'utf8');
+  assert.match(app, /if \(!attemptCleanup\) hostSyncedUrl = currentUrl/);
+  assert.match(app, /loadResult === false/);
+  assert.match(app, /return 'same'/);
+  assert.doesNotMatch(app,
+    /currentUrl && player\.readyState >= 1 && incomingKey/);
+  // Section ber-flag adult key bebas tidak bisa dibuka mode normal.
+  const { server: srv, wss } = createAppServer({ repos: [] });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => { wss.close(); srv.close(); });
+  const port = srv.address().port;
+  const a = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  t.after(() => a.close());
+  await new Promise((r) => a.once('open', r));
+  const joinedP = waitFor(a, 'joined');
+  a.send(JSON.stringify({ type: 'join', name: 'Host', room: 'audit86' }));
+  const joined = await joinedP;
+  const headers = { 'x-room-token': joined.roomToken };
+  const denied = await fetch(
+    `http://127.0.0.1:${port}/api/provider/auditfake/home?section=x`,
+    { headers });
+  assert.equal(denied.status, 502, 'section adult flag lolos mode normal');
+  const allowedRes = await fetch(
+    `http://127.0.0.1:${port}/api/provider/auditfake/home?section=x&adult=1`,
+    { headers });
+  const allowed = await allowedRes.json();
+  assert.equal(allowedRes.status, 200, JSON.stringify(allowed));
+  assert.equal(allowed.items.length, 2);
 });

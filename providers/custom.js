@@ -201,6 +201,9 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
 const str = (value, max = 300) =>
   (typeof value === 'string' || typeof value === 'number'
     ? String(value) : '').slice(0, max);
+const boolOf = (value) => value === true || value === 1 ||
+  (typeof value === 'string' &&
+    /^(?:1|true|yes)$/i.test(value.trim()));
 const num = (value, max = 100000) =>
   Math.min(max, Math.max(0, parseInt(value, 10) || 0));
 function cleanItem(item) {
@@ -216,11 +219,11 @@ function cleanItem(item) {
     detailPath: str(item.detailPath || item.id, 200),
     // Flag dewasa upstream diteruskan: gerbang server/klien
     // bergantung padanya, dulu dibuang di sini.
-    adult: Boolean(item.adult || item.isPornographic),
+    adult: boolOf(item.adult) || boolOf(item.isPornographic),
   };
 }
-const cleanItems = (value) => asArray(value).slice(0, 60)
-  .map(cleanItem).filter(Boolean);
+const cleanItems = (value) => asArray(value).slice(0, 200)
+  .map(cleanItem).filter(Boolean).slice(0, 60);
 const STREAM_HEADER_ALLOW = /^(referer|cookie|origin|user-agent|accept|accept-language|range)$/i;
 const STREAM_HEADER_SIGN = /^x-(sign|signature)[a-z0-9-]{0,40}$/i;
 function cleanHeaders(headers) {
@@ -246,7 +249,7 @@ module.exports = !baseUrl ? null : {
   sections: async () => asArray((await getJson('/sections')).sections)
     .slice(0, 50).map((x) => x && typeof x === 'object'
       ? { key: str(x.key, 80), name: str(x.name, 80),
-          adult: Boolean(x.adult) } : null)
+          adult: boolOf(x.adult) } : null)
     .filter((x) => x && x.key && x.name),
   home: async (section, page) => cleanItems(
     (await getJson(`/home?section=${encodeURIComponent(section)}&page=${num(page, 50) || 1}`)).items),
@@ -258,6 +261,10 @@ module.exports = !baseUrl ? null : {
     const item = cleanItem(data) || {};
     return {
       ...item,
+      // Detail rusak tanpa title: flag dewasa top-level tidak boleh
+      // hilang bersama cleanItem null.
+      adult: Boolean(item.adult) || boolOf(data.adult) ||
+        boolOf(data.isPornographic),
       description: str(data.description, 4000),
       genre: str(data.genre, 200), country: str(data.country, 100),
       episodes: asArray(data.episodes).slice(0, 5000)
@@ -271,7 +278,9 @@ module.exports = !baseUrl ? null : {
     const data = await getJson(
       `/sources?id=${encodeURIComponent(id)}&detailPath=${encodeURIComponent(detailPath)}&se=${num(se, 100)}&ep=${num(ep, 2000)}`);
     return {
-      adult: Boolean(data.adult || data.isPornographic),
+      adult: boolOf(data.adult) || boolOf(data.isPornographic) ||
+        asArray(data.sources).some((x) => x && typeof x === 'object' &&
+          (boolOf(x.adult) || boolOf(x.isPornographic))),
       sources: asArray(data.sources).slice(0, 30)
         .map((x) => x && typeof x === 'object' &&
           /^https?:\/\//i.test(x.url || '') ? {

@@ -109,7 +109,7 @@ function posterCandidates(block) {
   for (const tag of html.match(/<(?:img|source|video|a|div|span)[^>]*>/gi) || []) {
     for (const attr of POSTER_ATTRS) {
       const m = new RegExp(
-        `\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
+        `(?<![-\\w])${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
         .exec(tag);
       if (m) push(m[1] || m[2] || m[3], attr);
     }
@@ -137,7 +137,21 @@ function posterFromBlock(block) {
 // Kualitas/format diambil dari objek yang sama, bukan tetangganya.
 function parseMediaDefinitions(html, base = '') {
   const out = [];
-  for (const obj of String(html || '').match(/\{[^{}]*"videoUrl"[^{}]*\}/g) || []) {
+  const text = String(html || '');
+  // Pindai tiap videoUrl dengan jendela sekitarnya: objek bersarang
+  // (extra:{...}) dulu membuat regex objek datar gagal total.
+  const starts = [...text.matchAll(/\{\s*"/g)]
+    .filter((m) => /[[,{}]/.test(text.slice(0, m.index).trimEnd().slice(-1) || '['))
+    .map((m) => m.index);
+  const windows = [];
+  for (const m of text.matchAll(/"videoUrl"\s*:\s*"[^"]+"/g)) {
+    const start = [...starts].reverse().find((x) => x <= m.index &&
+      m.index - x < 1000);
+    const next = starts.find((x) => x > m.index);
+    windows.push(text.slice(start === undefined ? Math.max(0, m.index - 400) : start,
+      Math.min(next === undefined ? text.length : next, m.index + 600)));
+  }
+  for (const obj of windows) {
     const fmt = (/"format"\s*:\s*"(hls|mp4)"/i.exec(obj) || [])[1];
     let url = unescapeUrl((/"videoUrl"\s*:\s*"([^"]+)"/.exec(obj) || [])[1] || '');
     if (url.startsWith('//')) url = `https:${url}`;
@@ -154,12 +168,18 @@ function parseMediaDefinitions(html, base = '') {
 function mediaEndpointOf(html, base = '') {
   const entries = parseMediaDefinitions(html, base);
   const pathOf = (u) => { try { return new URL(u).pathname; } catch { return ''; } };
-  const directHls = entries.find((e) => /\.m3u8$/i.test(pathOf(e.url)));
-  if (directHls) return { direct: directHls.url, quality: directHls.quality, ext: 'm3u8' };
+  const directs = entries
+    .filter((e) => /\.(?:m3u8|mp4)$/i.test(pathOf(e.url)))
+    .sort((a, b) => (b.quality - a.quality) ||
+      ((/\.m3u8$/i.test(pathOf(b.url)) ? 1 : 0) -
+       (/\.m3u8$/i.test(pathOf(a.url)) ? 1 : 0)));
+  if (directs.length) {
+    const best = directs[0];
+    return { direct: best.url, quality: best.quality,
+      ext: /\.m3u8$/i.test(pathOf(best.url)) ? 'm3u8' : 'mp4' };
+  }
   const hlsEndpoint = entries.find((e) => e.format === 'hls');
   if (hlsEndpoint) return { endpoint: hlsEndpoint.url };
-  const directMp4 = entries.find((e) => /\.mp4$/i.test(pathOf(e.url)));
-  if (directMp4) return { direct: directMp4.url, quality: directMp4.quality, ext: 'mp4' };
   const mp4Endpoint = entries.find((e) => e.format === 'mp4');
   if (mp4Endpoint) return { endpoint: mp4Endpoint.url };
   return {};

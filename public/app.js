@@ -541,7 +541,11 @@ function joinRoom() {
         hostId = msg.hostId;
         // Host lama keluar: yang dipromosikan meneruskan heartbeat.
         if (hostId === myId && currentUrl) {
-          amHost = true; hostSyncedUrl = currentUrl;
+          amHost = true;
+          // Attempt film baru yang belum disiarkan (attemptCleanup
+          // masih ada) tidak boleh dianggap sudah tersinkron hanya
+          // karena ada anggota masuk/keluar.
+          if (!attemptCleanup) hostSyncedUrl = currentUrl;
         } else { amHost = false; hostSyncedUrl = ''; }
       }
     } else if (msg.type === 'chat') {
@@ -692,7 +696,7 @@ function loadVideo(url, extHint = '', autoplay = true) {
   }
   url = proxyPath;
   $('player-box').classList.remove('hidden');
-  if (url === currentUrl && player.readyState >= 1) return false;
+  if (url === currentUrl && player.readyState >= 1) return 'same';
   currentUrl = url;
   videoLoadSeq++;
   stopEngines();
@@ -950,8 +954,7 @@ async function applyState(state, action = '') {
   const seq = ++applySeq;
   lastRemoteState = state;
   // Detak posisi film yang sama: luruskan saja, jangan ambil sumber ulang.
-  if (currentUrl && player.readyState >= 1 && incomingKey &&
-      incomingKey === currentStateKey) {
+  if (currentUrl && incomingKey && incomingKey === currentStateKey) {
     // Film sama tapi peran bisa berubah (promosi/reconnect).
     amHost = Boolean(hostId && hostId === myId);
     hostSyncedUrl = amHost ? currentUrl : '';
@@ -978,6 +981,7 @@ async function applyState(state, action = '') {
   holdRemote(15000);
   playerErrorHandler = () => {
     if (seq !== applySeq) return;
+    failedStateKey = incomingKey; currentUrl = '';
     stopEngines();
     document.body.classList.remove('playing');
     $('now-playing').textContent =
@@ -1013,7 +1017,7 @@ async function applyState(state, action = '') {
   };
   // Sumber baru: readyState bisa sisa video lama, wajib tunggu
   // loadedmetadata milik sumber ini sebelum seek/play.
-  if (!changed && player.readyState >= 1) seekTo();
+  if (changed === 'same' && player.readyState >= 1) seekTo();
   else player.addEventListener('loadedmetadata', seekTo, { once: true });
 }
 
@@ -1145,6 +1149,9 @@ async function loadProviders() {
       // Auto-next episode provider lama tidak boleh jalan sesudah
       // ganti sumber.
       cancelAutoNext(true);
+      episodeContext = null;
+      applySeq++;
+      if (attemptCleanup) attemptCleanup();
       // Batalkan respons provider lama yang masih terbang.
       sectionsSeq++; invalidateBrowse(); detailSeq++; sourcesSeq++;
       showView('browse');
@@ -1326,8 +1333,12 @@ let browseHasMore = false;
 function invalidateBrowse() {
   browseSeq++;
   browseLoading = false;
+  browseHasMore = false;
   const more = $('load-more');
-  if (more) { more.disabled = false; more.textContent = 'Muat lagi'; }
+  if (more) {
+    more.disabled = false; more.textContent = 'Muat lagi';
+    more.classList.add('hidden');
+  }
 }
 function maybeAutoLoadMore() {
   if (!browseHasMore || browseLoading) return;
@@ -1486,6 +1497,9 @@ async function openDetail(item, directPlay = false) {
   // Membuka detail/judul lain membatalkan hitung mundur auto-next
   // episode yang sedang jalan.
   cancelAutoNext();
+  episodeContext = null;
+  applySeq++;
+  if (attemptCleanup) attemptCleanup();
   let isAdult = Boolean(item.adult ||
     (window.__adultProviderIds && window.__adultProviderIds.has(providerId)));
   if (isAdult && !adultMode) {
@@ -1577,6 +1591,8 @@ async function openDetail(item, directPlay = false) {
   }
   const loadSources = async (se, ep, label, autoPlay = false) => {
     cancelAutoNext();
+    applySeq++;
+    if (attemptCleanup) attemptCleanup();
     if (isAdult && !adultMode) return;
     clearPlayerSources();
     episodeContext = { detail, se, ep, loadSources };
@@ -1710,6 +1726,10 @@ async function openDetail(item, directPlay = false) {
         // Ganti resolusi di player: lanjut dari posisi yang sama.
         const resumeAt = startAt > 0 ? startAt
           : isAdult ? 0 : Number(localStore.get(resumeKey)) || 0;
+        if (!source.url || typeof source.url !== 'string') {
+          $('now-playing').textContent = 'Sumber ini tidak punya URL putar.';
+          return;
+        }
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         // State room masih film lama sampai onReady sync url:
         // heartbeat/play/pause/seek film baru ditahan (hostSyncedUrl).
@@ -1717,7 +1737,12 @@ async function openDetail(item, directPlay = false) {
         holdRemote(1500);
         sourceStarted = true;
         currentUrl = null;
-        loadVideo(url, source.ext || '');
+        const loadResult = loadVideo(url, source.ext || '');
+        if (loadResult === false) {
+          $('now-playing').textContent =
+            'URL sumber ditolak: bukan proksi server.';
+          return;
+        }
         applyCaption(selectedCaption());
         if (wasPaused) player.pause();
         else player.play().catch(() => {});
