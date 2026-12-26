@@ -598,7 +598,7 @@ test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () 
   assert.match(app, /function renderProviderOptions\(\)/);
   assert.match(app, /if \(p\.adult && !adultMode\) continue;/);
   assert.match(app, /allProviders = data\.providers;/);
-  assert.match(app, /adultMode = !adultMode;[\s\S]{0,1200}renderProviderOptions\(\);/);
+  assert.match(app, /adultMode = !adultMode;[\s\S]{0,3000}renderProviderOptions\(\);/);
   // Tombol 18+ hanya tulisan kecil samar di pojok kanan bawah sidebar,
   // bukan tombol Mode 18+ mencolok di daftar menu.
   const html = fs.readFileSync('public/index.html', 'utf8');
@@ -829,10 +829,31 @@ test('audit 2026-12-26: parser rusak tidak meracuni katalog, gerbang 18+ sync', 
   const server = fs.readFileSync('server.js', 'utf8');
   assert.match(server, /proxyHostAllowed\(hostOf\(url\)\)/);
   assert.match(server, /section 18\+ hanya di Mode 18\+/);
-  assert.match(server, /adult: msg\.meta\.adult === true/);
+  assert.match(server, /registeredStream\.meta && registeredStream\.meta\.adult/);
   assert.match(server, /roomLogId\(code\)/);
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.match(app, /state\.meta\.adult && !adultMode/);
   assert.match(app, /clearPlayerSources\(\); \/\/ gear episode lama/);
   assert.match(app, /state\.url\]\.join/);
+});
+
+test('audit menyeluruh 2026-12-26: meta adult dari registry, cap konkurensi, WS per-IP', () => {
+  const fs = require('fs');
+  const { isPrivateHost } = require('../server');
+  for (const h of ['::7f00:1','fe90::1','ff02::1','224.0.0.1','2001:0::1','100::1']) {
+    assert.equal(isPrivateHost(h), true, h);
+  }
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /providerActive >= 24/);
+  assert.match(server, /wsByIp\.get\(wsIp\)/);
+  assert.match(server, /joinTimer/);
+  assert.match(server, /createHmac\('sha256', roomLogSalt\)/);
+  assert.match(server, /<Location>/);
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /currentAdult && amHost\) sendSync\('stop'\)/);
+  assert.match(app, /detail\.adult = Boolean\(detail\.adult \|\| isAdult\)/);
+  assert.doesNotMatch(app, /isAdult = Boolean\(item\.adult \|\| adultMode\)/);
+  const mb = fs.readFileSync('moviebox.js', 'utf8');
+  assert.match(mb, /Array\.isArray\(data\.streams\)/);
+  assert.match(mb, /adult: Boolean\(data\.isPornographic\)/);
 });

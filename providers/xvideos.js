@@ -7,6 +7,7 @@
 // detailPath = "<eid>~<slug>" (tanpa garis miring, lolos sanitasi rute).
 const { UA, decodeEntities, fetchPage: fetchAdult, posterFromBlock,
   safeDecode } = require('./adult-common');
+const { boundBlock } = require('./adult-common');
 const BASE = 'https://www.xvideos.com';
 
 // [key, label, path dasar] — slug tag terverifikasi keluar item
@@ -84,7 +85,7 @@ function parseList(html) {
       /<p class="title"><a[^>]*>([^<]*)/i.exec(block);
     const title = decodeEntities(titleMatch ? titleMatch[1] : slug);
     if (!title) continue;
-    const poster = posterFromBlock(block);
+    const poster = posterFromBlock(boundBlock(block));
     const durationMatch = /<span class="duration">([^<]+)<\/span>/i.exec(block);
     seen.add(eid);
     items.push({

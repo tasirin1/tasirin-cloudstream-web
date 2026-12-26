@@ -3,6 +3,7 @@
 // Trending /most-popular/, kategori/cari /search/<kata>/, sumber MP4
 // get_file per kualitas (terverifikasi 2026-12-26 Range 206).
 const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
+const { boundBlock } = require('./adult-common');
 const BASE = 'https://www.porntrex.com';
 const HOSTS = ['www.porntrex.com', 'porntrex.com'];
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -30,7 +31,7 @@ function parseList(html) {
     const slug = link[2].replace(/[^A-Za-z0-9._~-]/g, '').slice(0, 150) || 'video';
     const title = decodeEntities((/alt="([^"]*)"/i.exec(block) || [])[1] || slug);
     if (!title) continue;
-    const poster = posterFromBlock(block);
+    const poster = posterFromBlock(boundBlock(block));
     const dur = (/class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(block) || [])[1] || '';
     seen.add(link[1]);
     items.push({ id: link[1], title, poster, year: decodeEntities(dur),

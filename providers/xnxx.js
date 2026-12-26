@@ -4,6 +4,7 @@
 // tangga paling banyak ditonton, terverifikasi 2026-12-26 keluar item
 // + sumber HLS/MP4); kategori lain via /search/<kata> (terverifikasi).
 const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock, safeDecode } = require('./adult-common');
+const { boundBlock } = require('./adult-common');
 const BASE = 'https://www.xnxx.com';
 const HOSTS = ['www.xnxx.com', 'xnxx.com'];
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -36,7 +37,7 @@ function parseList(html) {
       /alt="([^"]*)"/i.exec(block);
     const title = decodeEntities(titleMatch ? titleMatch[1] : slug);
     if (!title) continue;
-    const poster = posterFromBlock(block);
+    const poster = posterFromBlock(boundBlock(block));
     const dur = (/<span class="duration">([^<]+)<\/span>/i.exec(block) || [])[1] || '';
     seen.add(link[1]);
     items.push({ id: link[1], title, poster,

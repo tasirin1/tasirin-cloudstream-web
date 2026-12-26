@@ -18,6 +18,7 @@ async function fetchPage(base, path, allowedHosts, label) {
   // Redirect manual per hop: host tujuan dicek SEBELUM request
   // dikirim, bukan sesudah diikuti (SSRF buta ke host internal).
   let current = base + path;
+  const deadline = Date.now() + 45000;
   let res = null;
   for (let hop = 0; hop < 5; hop++) {
     const target = new URL(current);
@@ -29,7 +30,8 @@ async function fetchPage(base, path, allowedHosts, label) {
     }
     res = await fetch(current, {
       headers: { 'user-agent': UA, 'accept-language': 'id,en;q=0.8' },
-      signal: AbortSignal.timeout(20000), redirect: 'manual',
+      signal: AbortSignal.timeout(Math.max(1000,
+        Math.min(20000, deadline - Date.now()))), redirect: 'manual',
     });
     if (![301, 302, 303, 307, 308].includes(res.status) ||
         !res.headers.get('location')) break;
@@ -46,6 +48,10 @@ async function fetchPage(base, path, allowedHosts, label) {
   const reader = res.body.getReader();
   const chunks = []; let total = 0;
   for (;;) {
+    if (Date.now() > deadline) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`${label} timeout total`);
+    }
     const { done, value } = await reader.read();
     if (done) break;
     total += value.length;
@@ -101,7 +107,8 @@ function posterFromBlock(block) {
   const cands = posterCandidates(block);
   if (!cands.length) return '';
   const score = ({ url, attr }) => {
-    let s = POSTER_ATTRS.length - POSTER_ATTRS.indexOf(attr);
+    let s = attr === 'style' ? 0 :
+      POSTER_ATTRS.length - POSTER_ATTRS.indexOf(attr);
     if (/\/videos?\//i.test(url)) s += 20;
     if (/cdn/i.test(url)) s += 10;
     if (/\.(?:jpe?g|png|webp)(?:[/?]|$)/i.test(url)) s += 5;
@@ -111,4 +118,8 @@ function posterFromBlock(block) {
   return cands.sort((a, b) => score(b) - score(a))[0].url;
 }
 const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return String(s || ''); } };
-module.exports = { UA, decodeEntities, fetchPage, pageOf, posterFromBlock, safeDecode };
+// Blok katalog dibatasi: sisa halaman (footer/rekomendasi) tidak
+// boleh meracuni poster/judul item terakhir.
+const boundBlock = (block, max = 6000) => String(block || '').slice(0, max);
+module.exports = { UA, decodeEntities, fetchPage, pageOf, posterFromBlock,
+  safeDecode, boundBlock };

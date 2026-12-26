@@ -79,16 +79,18 @@ function isPrivateHost(hostname) {
     .replace(/\.+$/, '');
   return host === 'localhost' || host.endsWith('.localhost') ||
     host.endsWith('.local') || host === '::1' || host === '::' ||
-    host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
+    /^fe[89ab][0-9a-f]:/.test(host) || /^f[cd][0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
     /^::[0-9a-f]{1,4}:/.test(host) || host.startsWith('2002:') ||
-    host.startsWith('192.0.0.') || /^(24\d|25[0-5])\./.test(host) ||
-    /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
-    host.startsWith('2001:db8:') || /^fe[c-f][0-9a-f]:/.test(host) ||
-    /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
+    host.startsWith('2001:0:') || host.startsWith('2001:db8:') ||
+    host.startsWith('100::') || /^ff[0-9a-f]{2}:/.test(host) ||
+    /^fe[c-f][0-9a-f]:/.test(host) ||
+    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
-    /^\d+$/.test(host);
+    /^(22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(host) ||
+    /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
+    /^\d+$/.test(host) || /^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,}$/.test(host) && host.startsWith('::');
 }
 
 async function assertPublicHost(hostname) {
@@ -388,7 +390,8 @@ function createAppServer(options = {}) {
     console.log(`[log] ${JSON.stringify(record)}`);
     return record;
   }
-  const roomLogId = (code) => crypto.createHash('sha256')
+  const roomLogSalt = crypto.randomBytes(16);
+  const roomLogId = (code) => crypto.createHmac('sha256', roomLogSalt)
     .update(String(code || '')).digest('hex').slice(0, 8);
   function hostOf(url) {
     try { return new URL(url).hostname; } catch { return ''; }
@@ -481,7 +484,7 @@ function createAppServer(options = {}) {
     next();
   }
 
-  app.get('/healthz', (req, res) => {
+  app.get('/healthz', rateLimit('healthz', 120), (req, res) => {
     const given = String(req.headers['x-healthz-token'] || '');
     const full = process.env.HEALTHZ_TOKEN &&
       given.length === process.env.HEALTHZ_TOKEN.length &&
@@ -515,7 +518,7 @@ function createAppServer(options = {}) {
       label: cleanText(body.label, 60), codec: cleanText(body.codec, 30),
       quality: Number(body.quality) || 0, ext: cleanText(body.ext, 10),
       via: cleanText(body.via, 20), origin: cleanText(body.origin, 20),
-      title: cleanText(body.title, 120),
+      title: body.adult === true ? '[18+]' : cleanText(body.title, 120),
       probe: cleanText(body.probe, 200),
       error: cleanText(body.error, 200),
       support: cleanText(body.support, 60),
@@ -659,8 +662,14 @@ function createAppServer(options = {}) {
     movieCache.set(key, { at: Date.now(), value });
     return value;
   }
+  let providerActive = 0;
   const movieRoute = (fn) => async (req, res) => {
     const started = Date.now();
+    if (providerActive >= 24) {
+      res.status(429).json({ error: 'server sibuk, tunggu sebentar' });
+      return;
+    }
+    providerActive++;
     try {
       const data = await fn(req);
       const count = Array.isArray(data && data.items) ? data.items.length
@@ -669,7 +678,7 @@ function createAppServer(options = {}) {
       logEvent('movie', {
         path: req.path, durationMs: Date.now() - started,
         ...(count === undefined ? {} : { count }),
-        ...(data && data.title ? { title: cleanText(data.title, 80) } : {}),
+        ...(data && data.title ? { title: data.adult ? '[18+]' : cleanText(data.title, 80) } : {}),
       });
       // Katalog keluar != thumbnail termuat: catat berapa item punya
       // poster + host CDN-nya, buat dicocokkan thumbnail-summary/client.
@@ -703,7 +712,7 @@ function createAppServer(options = {}) {
         error: cleanText(err.message || err, 300),
       });
       res.status(502).json({ error: 'sumber gagal dimuat' });
-    }
+    } finally { providerActive--; }
   };
 
   // Rute provider ala CloudStream; /api/movie/* tetap sebagai alias
@@ -757,9 +766,12 @@ function createAppServer(options = {}) {
     const provider = providerOf(req);
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     if (!detailPath) throw new Error('detailPath kosong');
-    return cached(`${provider.id}:detail:${detailPath}`, 10 * 60 * 1000,
+    return cached(`${provider.id}:detail:${req.query.adult === '1' ? '18:' : ''}${detailPath}`, 10 * 60 * 1000,
       async () => {
         const detail = await provider.detail(detailPath) || {};
+        if (detail.adult && req.query.adult !== '1') {
+          throw new Error('detail 18+ hanya di Mode 18+');
+        }
         if (Array.isArray(detail.episodes)) {
           detail.episodes = detail.episodes.slice(0, 2000);
         }
@@ -772,7 +784,7 @@ function createAppServer(options = {}) {
   // room memutar alamat yang sama.
   const streamRegistry = new Map();
   const streamByKey = new Map();
-  function registerStream(url, headers, parentUrl = '') {
+  function registerStream(url, headers, parentUrl = '', meta = null) {
     const safeHeaders = {};
     for (const [name, value] of Object.entries(headers || {}).slice(0, 20)) {
       if (!/^[a-z0-9-]{1,64}$/i.test(name) ||
@@ -786,6 +798,7 @@ function createAppServer(options = {}) {
     const existingId = streamByKey.get(key);
     const existing = existingId && streamRegistry.get(existingId);
     if (existing && existing.expires > Date.now()) {
+      if (meta) existing.meta = meta;
       existing.lastUsed = Date.now();
       if (parentUrl) existing.parentUrl = String(parentUrl);
       existing.expires = Date.now() + 6 * 3600 * 1000;
@@ -795,7 +808,7 @@ function createAppServer(options = {}) {
       return `/api/stream/${existingId}`;
     }
     const id = crypto.randomBytes(12).toString('base64url');
-    streamRegistry.set(id, { url, headers: safeHeaders, key,
+    streamRegistry.set(id, { url, headers: safeHeaders, key, meta,
       parentUrl: String(parentUrl || ''),
       expires: Date.now() + 6 * 3600 * 1000, lastUsed: Date.now() });
     streamByKey.set(key, id);
@@ -875,7 +888,8 @@ function createAppServer(options = {}) {
       }
       redirects.push({ status: res.status, fromHost: hostOf(current), toHost: hostOf(next) });
       // Cookie/otorisasi tidak menyeberang ke host lain.
-      if (hostOf(next) !== hostOf(current)) {
+      if (hostOf(next) !== hostOf(current) ||
+          (current.startsWith('https:') && next.startsWith('http:'))) {
         headers = Object.fromEntries(Object.entries(headers)
           .filter(([name]) => /^(user-agent|range|referer)$/i.test(name)));
       }
@@ -1026,6 +1040,7 @@ function createAppServer(options = {}) {
         failReason = 'upstream-status';
         if (upstream.body) upstream.body.cancel().catch(() => {});
         upstream = null;
+        if (failStatus < 500 && failStatus !== 429) break;
       } catch { upstream = null; failReason = 'fetch-error'; }
     }
     const fail = (reason, status = failStatus) => {
@@ -1054,6 +1069,10 @@ function createAppServer(options = {}) {
     let total = 0;
     try {
       for (;;) {
+        if (Date.now() - started > 30000) {
+          await reader.cancel().catch(() => {});
+          return fail('read-timeout', upstream.status);
+        }
         const { done, value } = await readChunkIdle(reader, 10000);
         if (done) break;
         total += value.length;
@@ -1145,7 +1164,9 @@ function createAppServer(options = {}) {
           reason: (fetched && fetched.reason) || 'fetch-error',
           durationMs: Date.now() - started,
         });
-        if (posterFailUntil.size > 1000) posterFailUntil.clear();
+        while (posterFailUntil.size > 1000) {
+          posterFailUntil.delete(posterFailUntil.keys().next().value);
+        }
         posterFailUntil.set(url, Date.now() + 30000);
         return res.status(502).json({ error: 'poster gagal' });
       }
@@ -1189,7 +1210,9 @@ function createAppServer(options = {}) {
     const sources = await sourcesPromise;
     const sourceList = Array.isArray(sources) ? sources : (sources.sources || []);
     const captions = Array.isArray(sources) ? [] : (sources.captions || []);
-    noteSources('server', sourceList, { id, detailPath, se, ep, cached: fromCache, fresh });
+    noteSources('server', sourceList, provider.adult || req.query.adult === '1'
+      ? { se, ep, cached: fromCache, fresh, adult: true }
+      : { id, detailPath, se, ep, cached: fromCache, fresh });
     return {
       captions: (Array.isArray(captions) ? captions : []).slice(0, 20)
         .map((c) => c && ({ lang: cleanText(c.lang, 40),
@@ -1218,7 +1241,9 @@ function createAppServer(options = {}) {
             .split('.').pop(), 10).toLowerCase(),
           kind,
           // Semua lewat proksi server; directUrl tidak lagi dikirim.
-          url: registerStream(s.url, s.headers),
+          url: registerStream(s.url, s.headers, '',
+            { adult: Boolean(provider.adult || req.query.adult === '1'),
+              provider: provider.id }),
           directUrl: '',
         };
       }),
@@ -1432,6 +1457,9 @@ function createAppServer(options = {}) {
     if (upstream.status === 429) {
       for (const k of cooldownKeys) {
         cdnCooldownUntil.set(k, Date.now() + 10 * 60 * 1000);
+        while (cdnCooldownUntil.size > 1000) {
+          cdnCooldownUntil.delete(cdnCooldownUntil.keys().next().value);
+        }
       }
     }
     if (!upstream.ok && upstream.status !== 206) {
@@ -1471,6 +1499,9 @@ function createAppServer(options = {}) {
       // jadi nama berkasnya saja supaya $Number$ tetap bekerja.
       const base = `/api/stream/${req.params.id}/`;
       let rewritten = text
+        .replace(/<Location>[^<]*<\/Location>/g, '')
+        .replace(/<UTCTiming[^>]*\/>/g, '')
+        .replace(/<UTCTiming[^>]*>[^<]*<\/UTCTiming>/g, '')
         .replace(/<BaseURL>[^<]*<\/BaseURL>/g, `<BaseURL>${base}</BaseURL>`)
         .replace(/(media|initialization|sourceURL)="https?:\/\/[^"]*\/([^"/]+)"/g,
           (m, attr, file) => `${attr}="${base}${file}"`);
@@ -1695,6 +1726,7 @@ function createAppServer(options = {}) {
   }
 
   const joinHits = new Map();
+  const wsByIp = new Map();
   let globalJoinHits = [];
   wss.on('connection', (ws, req) => {
     if (wss.clients.size > 1000) { ws.close(); return; }
@@ -1706,6 +1738,10 @@ function createAppServer(options = {}) {
     }
     const wsIp = clientIpFromXff(req.headers['x-forwarded-for'],
       req.socket.remoteAddress);
+    if ((wsByIp.get(wsIp) || 0) >= 20) { ws.close(); return; }
+    wsByIp.set(wsIp, (wsByIp.get(wsIp) || 0) + 1);
+    const joinTimer = setTimeout(() => { if (!joined) ws.close(); }, 30000);
+    joinTimer.unref();
     ws.on('error', () => {});
     let joined = null;
     let lastChatAt = 0;
@@ -1884,8 +1920,10 @@ function createAppServer(options = {}) {
             ext: cleanText(msg.meta.ext, 10),
             captionUrl: safeCaptionUrl(msg.meta.captionUrl),
             captionLang: cleanText(msg.meta.captionLang, 40),
-            adult: msg.meta.adult === true,
-            provider: cleanText(msg.meta.provider, 40),
+            adult: Boolean(registeredStream.meta && registeredStream.meta.adult) ||
+              msg.meta.adult === true,
+            provider: cleanText((registeredStream.meta &&
+              registeredStream.meta.provider) || msg.meta.provider, 40),
             mode: 'proksi',
           } : null;
           room.hostId = joined.id;
@@ -1937,6 +1975,9 @@ function createAppServer(options = {}) {
     });
 
     ws.on('close', () => {
+      clearTimeout(joinTimer);
+      const leftIp = (wsByIp.get(wsIp) || 1) - 1;
+      if (leftIp > 0) wsByIp.set(wsIp, leftIp); else wsByIp.delete(wsIp);
       if (!joined) return;
       const { room, id, name, roomToken } = joined;
       if (roomToken) roomTokens.delete(roomToken);

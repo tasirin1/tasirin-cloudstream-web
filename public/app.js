@@ -609,7 +609,7 @@ function loadVideo(url, extHint = '', autoplay = true) {
   }
   url = proxyPath;
   $('player-box').classList.remove('hidden');
-  if (url === currentUrl) return false;
+  if (url === currentUrl && player.readyState >= 1) return false;
   currentUrl = url;
   videoLoadSeq++;
   stopEngines();
@@ -820,7 +820,15 @@ async function applyState(state, action = '') {
     return;
   }
   if (state.meta && state.meta.adult && !adultMode) {
-    // Host memutar 18+, penonton mode normal tidak ikut memuatnya.
+    // Host memutar 18+, penonton mode normal tidak ikut memuatnya,
+    // dan attempt lokal lama tidak boleh merebut room sesudahnya.
+    applySeq++;
+    if (attemptCleanup) attemptCleanup();
+    stopEngines(); applyCaption(null); player.pause();
+    player.removeAttribute('src'); player.load();
+    currentUrl = ''; currentTitle = ''; currentAdult = false;
+    currentStateKey = ''; clearPlayerSources();
+    document.body.classList.remove('playing');
     lastRemoteState = state;
     $('now-playing').textContent =
       'Host sedang memutar konten 18+. Nyalakan Mode 18+ di sidebar kalau mau ikut nonton.';
@@ -1002,10 +1010,12 @@ async function loadProviders() {
     window.__adultProviderIds = adultIds;
     if (!data.providers.some((p) => p.id === activeProviderId) ||
         (!adultMode && adultIds.has(activeProviderId))) {
-      activeProviderId = data.providers.find((p) => !p.adult).id;
+      activeProviderId = (data.providers.find((p) => !p.adult) || data.providers[0]).id;
       localStore.set('provider', activeProviderId);
     }
     renderProviderOptions();
+    if (sel.dataset.bound) return;
+    sel.dataset.bound = '1';
     sel.addEventListener('change', () => {
       const chosen = sel.value;
       if (adultIds.has(chosen) && !adultMode) {
@@ -1097,6 +1107,11 @@ async function loadAdultProviderSections() {
       .then((r) => r.json());
     if (seq !== sectionsSeq || providerId !== activeProviderId || !adultMode) return;
     if (data.error) throw new Error(data.error);
+    if (!Array.isArray(data.sections) || !data.sections.length) {
+      $('sections').innerHTML = '';
+      $('browse-error').textContent = 'Menu film gagal dimuat.';
+      return;
+    }
     const box = $('sections');
     box.innerHTML = '';
     const saved = savedBrowseCategory(providerId, true);
@@ -1160,7 +1175,6 @@ async function loadSections() {
       });
       box.appendChild(btn);
     });
-    if (!Array.isArray(data.sections) || !data.sections.length) return;
     browseMode = { kind: 'section', key: data.sections[chosen].key,
       name: data.sections[chosen].name, page: 1, providerId };
     saveBrowseCategory();
@@ -1341,8 +1355,9 @@ async function openDetail(item, directPlay = false) {
   // XVideos: klik thumbnail langsung putar, tanpa halaman detail/
   // pilih sumber dulu. Provider lain alurnya tidak berubah.
   const direct = directPlay && isThumbProvider(providerId);
-  const isAdult = Boolean(item.adult || adultMode);
-  if (item.adult && !adultMode) {
+  const isAdult = Boolean(item.adult ||
+    (window.__adultProviderIds && window.__adultProviderIds.has(providerId)));
+  if (isAdult && !adultMode) {
     $('now-playing').textContent = 'Konten 18+ hanya di Mode 18+.';
     return;
   }
@@ -1380,7 +1395,7 @@ async function openDetail(item, directPlay = false) {
     body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
     try {
       detail = await apiFetch(
-        `${providerApi(providerId)}/detail?detailPath=${encodeURIComponent(item.detailPath)}${isAdult ? '&adult=1' : ''}`)
+        `${providerApi(providerId)}/detail?detailPath=${encodeURIComponent(item.detailPath)}${isAdult || adultMode ? '&adult=1' : ''}`)
         .then((r) => r.json());
       if (seq !== detailSeq) return;
       if (detail.error) throw new Error(detail.error);
@@ -1391,7 +1406,11 @@ async function openDetail(item, directPlay = false) {
       return;
     }
   }
-  detail.adult = isAdult;
+  detail.adult = Boolean(detail.adult || isAdult);
+  if (detail.adult && !adultMode) {
+    $('now-playing').textContent = 'Konten 18+ hanya di Mode 18+.';
+    showView('browse'); return;
+  }
   if (!direct) clearObserved(body);
   if (!direct) {
   const head = document.createElement('div');
@@ -1438,7 +1457,7 @@ async function openDetail(item, directPlay = false) {
         ? { sources: await client.sources(detail.id, detail.detailPath, se, ep),
             captions: client.lastCaptions || [] }
         : await apiFetch(`${providerApi(providerId)}/sources?id=${encodeURIComponent(detail.id)}` +
-            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${encodeURIComponent(se)}&ep=${encodeURIComponent(ep)}${detail.adult ? '&adult=1' : ''}`)
+            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${encodeURIComponent(se)}&ep=${encodeURIComponent(ep)}${detail.adult || adultMode ? '&adult=1' : ''}`)
             .then((r) => r.json());
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
@@ -1514,7 +1533,6 @@ async function openDetail(item, directPlay = false) {
           return;
         }
         const seq = ++applySeq;
-        sourceStarted = true;
         sourceButtons.forEach((btn, i) =>
           btn.classList.toggle('active', i === index));
         markPlayerQuality(index,
@@ -1553,6 +1571,7 @@ async function openDetail(item, directPlay = false) {
           : isAdult ? 0 : Number(localStore.get(resumeKey)) || 0;
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
+        sourceStarted = true;
         currentUrl = null;
         loadVideo(url, source.ext || '');
         applyCaption(selectedCaption());
@@ -1572,7 +1591,7 @@ async function openDetail(item, directPlay = false) {
               quality: source.quality || 0,
               ext: source.ext || String(source.url || '').toLowerCase().split('?')[0].split('.').pop(),
               via: source.via || '', origin: source.origin || '',
-              title: `${detail.title} ${label}`, probe, error,
+              title: `${detail.title} ${label}`, adult: isAdult, probe, error,
               support: ['video/mp4; codecs="avc1.42E01E"',
                 'video/mp4; codecs="hvc1.1.6.L93.B0"',
                 'video/mp4; codecs="hev1.1.6.L93.B0"']
@@ -1787,7 +1806,16 @@ $('toggle-adult').addEventListener('click', () => {
   if (!adultMode) {
     sectionsSeq++; browseSeq++; detailSeq++; sourcesSeq++;
     clearObserved($('movie-grid'));
+    $('movie-grid').innerHTML = '';
+    const chips = $('sections'); if (chips) chips.innerHTML = '';
+    const detailBody = $('detail-body');
+    if (detailBody) { clearObserved(detailBody); detailBody.innerHTML = ''; }
+    episodeContext = null;
+    applyCaption(null);
+    browseMode = { kind: 'section', key: '', name: 'Trending', page: 1,
+      providerId: 'moviebox', adult: false };
     clearPlayerSources();
+    if (currentAdult && amHost) sendSync('stop');
     if (currentAdult) {
       applySeq++;
       if (attemptCleanup) attemptCleanup();

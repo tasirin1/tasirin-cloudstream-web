@@ -17,21 +17,22 @@ function is6to4Private(host) {
   return isPrivateHost(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
 }
 function isPrivateHost(hostname) {
-  const host = String(hostname || '').toLowerCase()
-    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  return !host || host === 'localhost' || host.endsWith('.localhost') ||
+  const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  return host === 'localhost' || host.endsWith('.localhost') ||
     host.endsWith('.local') || host === '::1' || host === '::' ||
-    /^fe[89ab][0-9a-f]:/.test(host) || /^fec[0-9a-f]:/.test(host) ||
-    /^f[cd][0-9a-f]{2}:/.test(host) || /^ff[0-9a-f]{2}:/.test(host) ||
+    /^fe[89ab][0-9a-f]:/.test(host) || /^f[cd][0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
-    host.startsWith('2001:db8:') || /^2001:0{1,4}:/.test(host) ||
-    is6to4Private(host) ||
-    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(host) ||
+    /^::[0-9a-f]{1,4}:/.test(host) || host.startsWith('2002:') ||
+    host.startsWith('2001:0:') || host.startsWith('2001:db8:') ||
+    host.startsWith('100::') || /^ff[0-9a-f]{2}:/.test(host) ||
+    /^fe[c-f][0-9a-f]:/.test(host) ||
+    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
-    /^198\.(1[89])\./.test(host) ||
-    /^(22[4-9]|23\d|24\d|25[0-5])\./.test(host) ||
-    /^\d+$/.test(host);
+    /^(22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(host) ||
+    /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
+    /^\d+$/.test(host) || /^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,}$/.test(host) && host.startsWith('::');
 }
 async function lookupWithTimeout(host, ms = 3000) {
   let timer;

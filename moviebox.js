@@ -25,21 +25,22 @@ function is6to4Private(host) {
   return isPrivateHost(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
 }
 function isPrivateHost(hostname) {
-  const host = String(hostname || '').toLowerCase()
-    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  return !host || host === 'localhost' || host.endsWith('.localhost') ||
+  const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  return host === 'localhost' || host.endsWith('.localhost') ||
     host.endsWith('.local') || host === '::1' || host === '::' ||
-    /^fe[89ab][0-9a-f]:/.test(host) || /^fec[0-9a-f]:/.test(host) ||
-    /^f[cd][0-9a-f]{2}:/.test(host) || /^ff[0-9a-f]{2}:/.test(host) ||
+    /^fe[89ab][0-9a-f]:/.test(host) || /^f[cd][0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
-    host.startsWith('2001:db8:') || /^2001:0{1,4}:/.test(host) ||
-    is6to4Private(host) ||
-    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(host) ||
+    /^::[0-9a-f]{1,4}:/.test(host) || host.startsWith('2002:') ||
+    host.startsWith('2001:0:') || host.startsWith('2001:db8:') ||
+    host.startsWith('100::') || /^ff[0-9a-f]{2}:/.test(host) ||
+    /^fe[c-f][0-9a-f]:/.test(host) ||
+    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
-    /^198\.(1[89])\./.test(host) ||
-    /^(22[4-9]|23\d|24\d|25[0-5])\./.test(host) ||
-    /^\d+$/.test(host);
+    /^(22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(host) ||
+    /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
+    /^\d+$/.test(host) || /^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,}$/.test(host) && host.startsWith('::');
 }
 const deadlineStore = new AsyncLocalStorage();
 const deadlineExpired = () => {
@@ -324,7 +325,8 @@ function xTrSignature(method, accept, contentType, url, body, ts) {
 function setBearer(token, adult) {
   const value = typeof token === 'number' && Number.isFinite(token)
     ? String(token) : token;
-  if (typeof value !== 'string' || !value || value.length > 4096) return;
+  if (typeof value !== 'string' || !value || value.length > 4096 ||
+      /[\r\n\s]/.test(value)) return;
   const mode = adult ? 'adult' : 'normal';
   bearers[mode] = value; bearerAt[mode] = Date.now();
 }
@@ -553,15 +555,18 @@ function allowedContent(item, strictWestern = false, adult = false, allowIndia =
 }
 
 function toItem(item, { filterContent = true, strictWestern = false, adult = false, allowIndia = false } = {}) {
-  if (!item || !item.subjectId) return null;
-  const title = String(item.title || item.name || '').trim();
+  if (!item || typeof item !== 'object' ||
+      !['string', 'number'].includes(typeof item.subjectId)) return null;
+  const title = String(typeof item.title === 'string' ? item.title
+    : typeof item.name === 'string' ? item.name : '').trim().slice(0, 200);
   if (!title) return null;
   if (filterContent && !allowedContent(item, strictWestern, adult, allowIndia)) return null;
   return {
     id: String(item.subjectId),
     title,
     type: [2, 7].includes(item.subjectType) ? 'series' : 'movie',
-    poster: item.cover && /^https?:/.test(item.cover.url || '') ? item.cover.url : '',
+    poster: item.cover && /^https?:\/\//.test(item.cover.url || '')
+      ? String(item.cover.url).slice(0, 2000) : '',
     year: String(item.releaseDate || '').slice(0, 4),
     genre: String(item.genre || ''),
     country: String(item.countryName || ''),
@@ -591,7 +596,7 @@ function slugOf(value) {
 }
 
 function dubsOf(data) {
-  return ((data && data.dubs) || []).filter(Boolean).slice(0, 10).map((d) => ({
+  return (Array.isArray(data && data.dubs) ? data.dubs : []).filter(Boolean).slice(0, 10).map((d) => ({
     id: String(d.subjectId || ''),
     label: String(d.lanName || d.language || d.lan || d.label || d.name || ''),
     detailPath: String(d.detailPath || slugOf(d.detailUrl)),
@@ -829,7 +834,7 @@ async function mobileDetailFull(detailPath) {
     const addSeasonInfo = async (sid) => {
       const info = await dataOf(
         `/wefeed-mobile-bff/subject-api/season-info?subjectId=${encodeURIComponent(sid)}`).catch(() => null);
-      for (const season of ((info && info.seasons) || []).filter(Boolean)
+      for (const season of (Array.isArray(info && info.seasons) ? info.seasons : []).filter(Boolean)
         .slice(0, 100)) {
         if (episodes.length >= 5000) break;
         const se = Math.min(100, Math.max(0, parseInt(season.se, 10) || 1));
@@ -858,7 +863,7 @@ async function mobileDetailFull(detailPath) {
     if (!episodes.length) {
       const res = await dataOf(
         `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(id)}&se=1&ep=1`).catch(() => null);
-      for (const item of ((res && res.list) || []).filter(Boolean)
+      for (const item of (Array.isArray(res && res.list) ? res.list : []).filter(Boolean)
         .slice(0, 5000)) {
         const rawEp = item.episode || item.ep || 0;
         if (rawEp <= 0) continue;
@@ -886,6 +891,7 @@ async function mobileDetailFull(detailPath) {
     rating: String(data.imdbRatingValue || ''),
     description: String(data.description || ''),
     detailPath: slugOf(data.detailUrl) || String(data.detailPath || id),
+    adult: Boolean(data.isPornographic), provider: 'moviebox',
     dubs,
     episodes,
   };
@@ -903,8 +909,7 @@ async function detailInner(detailPath) {
   const subject = (data && data.subject) || {};
   const isSeries = [2, 7].includes(subject.subjectType);
   const episodes = [];
-  for (const season of ((data && data.resource && data.resource.seasons) || [])
-    .filter(Boolean).slice(0, 100)) {
+  for (const season of (Array.isArray(data && data.resource && data.resource.seasons) ? data.resource.seasons : []).filter(Boolean).slice(0, 100)) {
     if (episodes.length >= 5000) break;
     const se = Math.min(100, Math.max(0, parseInt(season.se, 10) || 1));
     for (let ep = 1; ep <= Math.min(season.maxEp || 0, 2000) &&
@@ -920,7 +925,8 @@ async function detailInner(detailPath) {
     year: String(subject.releaseDate || '').slice(0, 4), genre: String(subject.genre || ''),
     country: String(subject.countryName || ''), rating: String(subject.imdbRatingValue || ''),
     description: String(subject.description || ''), detailPath: String(subject.detailPath || detailPath),
-    dubs: (subject.dubs || []).filter(Boolean).map((d) => ({ id: String(d.subjectId || ''), label: String(d.lanName || ''), detailPath: String(d.detailPath || '') })).filter((d) => d.id),
+    adult: Boolean(subject.isPornographic), provider: 'moviebox',
+    dubs: (Array.isArray(subject.dubs) ? subject.dubs : []).filter(Boolean).map((d) => ({ id: String(d.subjectId || ''), label: String(d.lanName || ''), detailPath: String(d.detailPath || '') })).filter((d) => d.id),
     episodes,
   };
 }
@@ -1070,7 +1076,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0) {
         if (deadlineExpired()) break;
         const root = await webPlayJson(host, endpoint, dub.id, slug, se, ep).catch(() => null);
         const data = (root && root.data) || {};
-        const streams = (data.streams || data.list || []).filter(Boolean);
+        const streams = (Array.isArray(data.streams) ? data.streams : Array.isArray(data.list) ? data.list : []).filter(Boolean);
         const signCookie = data.signCookie || (root && root.signCookie) || '';
         const signKey = data.signHeaderKey || (root && root.signHeaderKey) || '';
         let found = 0;
@@ -1119,8 +1125,8 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0) {
   }
 
   // 2. File siap pakai di detail (resourceDetectors).
-  for (const detector of ((info && info.resourceDetectors) || []).filter(Boolean)) {
-    for (const res of (detector.resolutionList || []).filter(Boolean)) {
+  for (const detector of (Array.isArray(info && info.resourceDetectors) ? info.resourceDetectors : []).filter(Boolean)) {
+    for (const res of (Array.isArray(detector.resolutionList) ? detector.resolutionList : []).filter(Boolean)) {
       if (ep > 0 && res.episode && res.episode !== ep) continue;
       if (se > 0 && res.se && res.se !== se) continue;
       add(res.resourceLink || res.url,
@@ -1140,7 +1146,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0) {
     const res = await dataOf(
       `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
     ).catch(() => null);
-    const list = ((res && res.list) || []).filter(Boolean).slice(0, 100);
+    const list = (Array.isArray(res && res.list) ? res.list : []).filter(Boolean).slice(0, 100);
     const codes = [se * 10000 + ep, se * 100 + ep];
     const chosen = list.filter((item) => codes.includes(item.episode || 0));
     // Episode diminta tidak ada di daftar = jangan pakai episode lain.
@@ -1170,7 +1176,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0) {
     const slug = slugOf(info && info.detailUrl) ||
       (/^\d+$/.test(String(detailPath || '')) ? '' : String(detailPath || ''));
     const play = slug ? await webPlay(id, se, ep, slug) : null;
-    for (const stream of ((play && play.streams) || []).filter(Boolean)) {
+    for (const stream of (Array.isArray(play && play.streams) ? play.streams : []).filter(Boolean)) {
       const qualities = String(stream.resolutions || '').split(',')
         .map((q) => parseInt(q, 10)).filter((q) => q > 0);
       for (const quality of qualities.length ? qualities : [0]) {

@@ -4,6 +4,7 @@
 // menunjuk endpoint /media/hls/?s=... yang membalas JSON daftar kualitas
 // HLS (terverifikasi 2026-12-26: katalog + JSON + Range HLS 206).
 const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
+const { boundBlock } = require('./adult-common');
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
   'anal', 'lesbian', 'latina', 'japanese', 'korean', 'indian', 'thai',
   'threesome', 'pov', 'creampie', 'blowjob', 'hardcore', 'ebony',
@@ -31,7 +32,7 @@ function make(cfg) {
         (/title="([^"]*)"/i.exec(block) || [])[1] ||
         (/alt="([^"]*)"/i.exec(block) || [])[1] || '');
       if (!title) continue;
-      const poster = posterFromBlock(block);
+      const poster = posterFromBlock(boundBlock(block));
       const dur = (/<var[^>]*>([^<]+)<\/var>/i.exec(block) || [])[1] ||
         (/class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(block) || [])[1] || '';
       seen.add(id);
