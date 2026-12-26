@@ -692,12 +692,12 @@ async function h5Request(path, { method = 'GET', body = null, refererPath = '' }
       'X-No-High-Risk-Restrict': '0',
       ...(usedBearer ? { Authorization: `Bearer ${usedBearer}` } : { 'X-Client-Token': clientToken() }),
     };
-    const response = await fetchGuarded('https://movie-box.co' + path, {
+    const response = await fetchGuarded('https://moviebox01.com' + path, {
       method, headers, body: body == null ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
     const xUser = response.headers.get('x-user');
-    const finalHost = finalHostname(response, 'movie-box.co');
+    const finalHost = finalHostname(response, 'moviebox01.com');
     if (xUser && (H5_HOSTS.has(finalHost) || finalHost.endsWith('.aoneroom.com'))) {
       try {
         const token = JSON.parse(xUser).token;
