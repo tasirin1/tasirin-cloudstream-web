@@ -948,11 +948,22 @@ async function loadBrowse(append, manual = false) {
       ? { items: browseMode.kind === 'section'
           ? await window.MovieBoxClient.adultCatalog(page)
           : await window.MovieBoxClient.adultSearch(browseMode.key, page) }
-      : await apiFetch(url).then(async (r) => {
-      const text = await r.text();
-      try { return JSON.parse(text); }
-      catch { throw new Error(`server balas ${r.status}, coba lagi ya`); }
-    });
+      : await (async () => {
+          // Gateway sesekali balas 502 non-JSON saat instance bangun:
+          // coba sekali lagi sebelum menyerah.
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const r = await apiFetch(url);
+            const text = await r.text();
+            try { return JSON.parse(text); }
+            catch {
+              if (attempt === 1 || r.status !== 502) {
+                throw new Error(`server balas ${r.status}, coba lagi ya`);
+              }
+              await new Promise((res) => setTimeout(res, 1500));
+            }
+          }
+          throw new Error('server balas 502, coba lagi ya');
+        })();
     if (seq !== browseSeq) return;
     if (data.error) throw new Error(data.error);
     if (!append) clearObserved($('movie-grid'));
