@@ -855,7 +855,7 @@ test('audit menyeluruh 2026-12-26: meta adult dari registry, cap konkurensi, WS 
   assert.doesNotMatch(app, /isAdult = Boolean\(item\.adult \|\| adultMode\)/);
   const mb = fs.readFileSync('moviebox.js', 'utf8');
   assert.match(mb, /Array\.isArray\(data\.streams\)/);
-  assert.match(mb, /adult: Boolean\(data\.isPornographic\)/);
+  assert.match(mb, /adult: isAdultSubject\(data\)/);
 });
 
 test('audit v0.20.85 klien: auto-next/attempt, isAdult gabung, host/heartbeat', () => {
