@@ -7,6 +7,8 @@ const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
 const codePoint = (n) => (Number.isFinite(n) && n > 0 && n <= 0x10ffff &&
   !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : ' ');
 function decodeEntities(text) {
+  // Bentuk upstream aneh (objek/array) jangan jadi "[object Object]".
+  if (typeof text !== 'string' && typeof text !== 'number') return '';
   return String(text || '')
     .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => codePoint(parseInt(n, 16)))
@@ -73,17 +75,28 @@ const POSTER_ATTRS = ['data-mediumthumb', 'data-image', 'data-src',
   'data-original', 'data-lazy-src', 'data-lazy', 'data-thumb',
   'data-thumb-url', 'data-poster', 'data-preview', 'data-srcset',
   'srcset', 'src', 'poster'];
+// URL sumber dari JSON/JS halaman: escape \/, \u0026, &amp; dll
+// harus dibuka, kalau tidak token/query sumber rusak.
+function unescapeUrl(raw) {
+  return String(raw || '')
+    .replace(/\\u([0-9a-f]{4})/gi, (_, h) =>
+      String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\\//g, '/').replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'");
+}
 function posterCandidates(block) {
   const out = [];
   const push = (raw, attr) => {
-    let url = String(raw || '').trim().replace(/&amp;/g, '&')
-      .replace(/\\\//g, '/');
+    let url = unescapeUrl(String(raw || '').trim());
     if (attr.endsWith('srcset')) {
-      // Ambil entri srcset terbesar (descriptor w/x terakhir).
-      const parts = url.split(',').map((s) => s.trim()).filter(Boolean);
+      // Ambil entri srcset terbesar. Pisah hanya pada koma yang
+      // diikuti URL berikut: URL poster sendiri bisa mengandung
+      // koma (CDN transform) dan dulu terpotong di koma itu.
+      const parts = url.split(/,\s+(?=(?:https?:)?\/\/)/)
+        .map((x) => x.trim()).filter(Boolean);
       parts.sort((a, b) => (parseFloat((b.match(/([\d.]+)[wx]$/) || [])[1]) || 0) -
         (parseFloat((a.match(/([\d.]+)[wx]$/) || [])[1]) || 0));
-      url = (parts[0] || '').split(/\s+/)[0] || '';
+      url = ((parts[0] || '').split(/\s+/)[0] || '').replace(/,$/, '');
     }
     if (url.startsWith('//')) url = `https:${url}`;
     if (!/^https:\/\//.test(url)) return;
@@ -92,11 +105,13 @@ function posterCandidates(block) {
     out.push({ url, attr });
   };
   const html = String(block || '');
-  for (const tag of html.match(/<(?:img|source|a|div|span)[^>]*>/gi) || []) {
+  // <video poster=...> juga sumber thumbnail yang sah.
+  for (const tag of html.match(/<(?:img|source|video|a|div|span)[^>]*>/gi) || []) {
     for (const attr of POSTER_ATTRS) {
-      const m = new RegExp(`\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i')
+      const m = new RegExp(
+        `\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
         .exec(tag);
-      if (m) push(m[1] || m[2], attr);
+      if (m) push(m[1] || m[2] || m[3], attr);
     }
     const bg = /url\(\s*['"]?(https:\/\/[^'")]+)['"]?\s*\)/i.exec(tag);
     if (bg) push(bg[1], 'style');
@@ -117,9 +132,42 @@ function posterFromBlock(block) {
   };
   return cands.sort((a, b) => score(b) - score(a))[0].url;
 }
+// Objek mediaDefinitions: JSON bisa berjarak ("format": "hls"),
+// quality bisa numerik ("quality": 720) atau string, URL ter-escape.
+// Kualitas/format diambil dari objek yang sama, bukan tetangganya.
+function parseMediaDefinitions(html, base = '') {
+  const out = [];
+  for (const obj of String(html || '').match(/\{[^{}]*"videoUrl"[^{}]*\}/g) || []) {
+    const fmt = (/"format"\s*:\s*"(hls|mp4)"/i.exec(obj) || [])[1];
+    let url = unescapeUrl((/"videoUrl"\s*:\s*"([^"]+)"/.exec(obj) || [])[1] || '');
+    if (url.startsWith('//')) url = `https:${url}`;
+    else if (url.startsWith('/') && base) url = base + url;
+    if (!fmt || !/^https:\/\//.test(url)) continue;
+    const q = Number((/"quality"\s*:\s*"?(\d+)"?/.exec(obj) || [])[1]) || 0;
+    out.push({ format: fmt.toLowerCase(), quality: q, url });
+  }
+  return out;
+}
+// Jalur sumber MindGeek/RedTube: .m3u8/.mp4 hanya di pathname yang
+// berarti berkas langsung; .m3u8 di query endpoint JSON bukan
+// playlist. MP4-only langsung diputar, bukan di-fetch sebagai JSON.
+function mediaEndpointOf(html, base = '') {
+  const entries = parseMediaDefinitions(html, base);
+  const pathOf = (u) => { try { return new URL(u).pathname; } catch { return ''; } };
+  const directHls = entries.find((e) => /\.m3u8$/i.test(pathOf(e.url)));
+  if (directHls) return { direct: directHls.url, quality: directHls.quality, ext: 'm3u8' };
+  const hlsEndpoint = entries.find((e) => e.format === 'hls');
+  if (hlsEndpoint) return { endpoint: hlsEndpoint.url };
+  const directMp4 = entries.find((e) => /\.mp4$/i.test(pathOf(e.url)));
+  if (directMp4) return { direct: directMp4.url, quality: directMp4.quality, ext: 'mp4' };
+  const mp4Endpoint = entries.find((e) => e.format === 'mp4');
+  if (mp4Endpoint) return { endpoint: mp4Endpoint.url };
+  return {};
+}
 const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return String(s || ''); } };
 // Blok katalog dibatasi: sisa halaman (footer/rekomendasi) tidak
 // boleh meracuni poster/judul item terakhir.
 const boundBlock = (block, max = 6000) => String(block || '').slice(0, max);
 module.exports = { UA, decodeEntities, fetchPage, pageOf, posterFromBlock,
-  safeDecode, boundBlock };
+  safeDecode, boundBlock, unescapeUrl, parseMediaDefinitions,
+  mediaEndpointOf };

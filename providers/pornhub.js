@@ -4,7 +4,7 @@
 // terverifikasi 2026-12-26 keluar item + sumber HLS mediaDefinitions);
 // kategori lain pencarian terurut most-viewed.
 const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
-const { boundBlock } = require('./adult-common');
+const { boundBlock, parseMediaDefinitions } = require('./adult-common');
 const BASE = 'https://www.pornhub.com';
 const HOSTS = ['www.pornhub.com', 'pornhub.com'];
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -28,15 +28,16 @@ function sectionPath(key, page) {
 const get = (path) => fetchPage(BASE, path, HOSTS, 'pornhub');
 function parseList(html) {
   const items = []; const seen = new Set();
-  for (const block of String(html || '').split('pcVideoListItem').slice(1)) {
+  for (const rawBlock of String(html || '').split('pcVideoListItem').slice(1)) {
+    const block = boundBlock(rawBlock);
     const vk = (/data-video-vkey="([a-z0-9]+)"/i.exec(block) || [])[1];
     if (!vk || seen.has(vk)) continue;
     const title = decodeEntities(
       (/class="[^"]*linkVideoThumb[^"]*"[^>]*title="([^"]*)"/i.exec(block) || [])[1] ||
-      (/href="\/view_video\.php\?viewkey=[^"]*" title="([^"]*)"/i.exec(block) || [])[1] ||
+      (/href=["'](?:https?:\/\/[^/'"]+)?\/view_video\.php\?viewkey=[^"']*["'] title="([^"]*)"/i.exec(block) || [])[1] ||
       (/title="([^"]*)" class="[^"]*linkVideoThumb/i.exec(block) || [])[1] || '');
     if (!title) continue;
-    const poster = posterFromBlock(boundBlock(block));
+    const poster = posterFromBlock(block);
     const dur = (/<var class="duration">([^<]+)<\/var>/i.exec(block) || [])[1] || '';
     seen.add(vk);
     items.push({ id: vk, title, poster, year: decodeEntities(dur),
@@ -56,18 +57,14 @@ function parseDetail(html, detailPath) {
 function parseSources(html) {
   const headers = { Referer: `${BASE}/`, 'User-Agent': UA };
   const out = []; const seen = new Set();
-  // Per objek mediaDefinitions: kualitas diambil dari objek yang sama,
-  // bukan dicari mundur (bocor antar-entri). URL relatif dilengkapi.
-  for (const obj of String(html || '').match(/\{[^{}]*"videoUrl"[^{}]*\}/g) || []) {
-    const fmt = (/"format":"(hls|mp4)"/.exec(obj) || [])[1];
-    let url = (/"videoUrl":"([^"]+)"/.exec(obj) || [])[1] || '';
-    url = url.replace(/\\\//g, '/').replace(/&amp;/g, '&');
-    if (url.startsWith('/')) url = BASE + url;
-    if (!fmt || !/^https:\/\//.test(url) || seen.has(url)) continue;
-    const q = Number((/"quality":"(\d+)"/.exec(obj) || [])[1]) || 480;
-    seen.add(url);
-    out.push({ label: `PornHub ${q}p 🔞`, quality: q, codec: '', url,
-      headers, via: 'pornhub' });
+  // Per objek mediaDefinitions: kualitas dari objek yang sama,
+  // JSON berjarak + quality numerik ikut terbaca.
+  for (const entry of parseMediaDefinitions(html, BASE)) {
+    if (seen.has(entry.url)) continue;
+    seen.add(entry.url);
+    const q = entry.quality || 480;
+    out.push({ label: `PornHub ${q}p 🔞`, quality: q, codec: '',
+      url: entry.url, headers, via: 'pornhub' });
   }
   const byQ = new Map();
   for (const s of out.sort((a, b) => b.quality - a.quality)) {

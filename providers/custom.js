@@ -16,24 +16,57 @@ function is6to4Private(host) {
   const a = parseInt(m[1], 16); const b = parseInt(m[2], 16);
   return isPrivateHost(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
 }
+function ipv6Groups(host) {
+  let h = host;
+  const v4 = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const hi = ((Number(v4[1]) << 8) | Number(v4[2])).toString(16);
+    const lo = ((Number(v4[3]) << 8) | Number(v4[4])).toString(16);
+    h = `${h.slice(0, v4.index)}${hi}:${lo}`;
+  }
+  const halves = h.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (left.length + right.length > 8) return null;
+  const groups = [...left,
+    ...Array(8 - left.length - right.length).fill('0'), ...right]
+    .map((x) => parseInt(x || '0', 16));
+  return groups.length === 8 && groups.every((g) => Number.isFinite(g))
+    ? groups : null;
+}
 function isPrivateHost(hostname) {
   const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '')
     .replace(/\.+$/, '');
-  return host === 'localhost' || host.endsWith('.localhost') ||
-    host.endsWith('.local') || host === '::1' || host === '::' ||
-    /^fe[89ab][0-9a-f]:/.test(host) || /^f[cd][0-9a-f]{2}:/.test(host) ||
-    host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
-    /^::[0-9a-f]{1,4}:/.test(host) || host.startsWith('2002:') ||
-    host.startsWith('2001:0:') || host.startsWith('2001:db8:') ||
-    host.startsWith('100::') || /^ff[0-9a-f]{2}:/.test(host) ||
-    /^fe[c-f][0-9a-f]:/.test(host) ||
-    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
+  if (host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local')) return true;
+  if (host.includes(':')) {
+    const g = ipv6Groups(host);
+    if (!g) return true;
+    const [a, b, c] = g;
+    return g.slice(0, 6).every((x) => x === 0) ||
+      (a === 0 && b === 0 && c === 0 && g[3] === 0 && g[4] === 0 &&
+        g[5] === 0xffff) ||
+      (a === 0x64 && b === 0xff9b) ||
+      (a === 0x100 && b === 0 && c === 0 && g[3] === 0) ||
+      (a === 0x2001 && b === 0) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x10) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x20) ||
+      (a === 0x2001 && b === 0xdb8) ||
+      a === 0x2002 ||
+      (a & 0xfe00) === 0xfc00 ||
+      (a & 0xffc0) === 0xfe80 ||
+      (a & 0xff00) === 0xff00;
+  }
+  return /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
     /^(22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(host) ||
     /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
-    /^\d+$/.test(host) || /^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,}$/.test(host) && host.startsWith('::');
+    /^\d+$/.test(host);
 }
+
 async function lookupWithTimeout(host, ms = 3000) {
   let timer;
   try {
@@ -164,7 +197,10 @@ async function getJson(path) {
 }
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
-const str = (value, max = 300) => String(value == null ? '' : value).slice(0, max);
+// Bentuk upstream aneh (objek/array) jangan jadi "[object Object]".
+const str = (value, max = 300) =>
+  (typeof value === 'string' || typeof value === 'number'
+    ? String(value) : '').slice(0, max);
 const num = (value, max = 100000) =>
   Math.min(max, Math.max(0, parseInt(value, 10) || 0));
 function cleanItem(item) {
@@ -178,6 +214,9 @@ function cleanItem(item) {
     type: item.type === 'series' ? 'series' : 'movie',
     rating: str(item.rating, 10),
     detailPath: str(item.detailPath || item.id, 200),
+    // Flag dewasa upstream diteruskan: gerbang server/klien
+    // bergantung padanya, dulu dibuang di sini.
+    adult: Boolean(item.adult || item.isPornographic),
   };
 }
 const cleanItems = (value) => asArray(value).slice(0, 60)
@@ -206,7 +245,8 @@ module.exports = !baseUrl ? null : {
   types: ['Movie', 'TvSeries'],
   sections: async () => asArray((await getJson('/sections')).sections)
     .slice(0, 50).map((x) => x && typeof x === 'object'
-      ? { key: str(x.key, 80), name: str(x.name, 80) } : null)
+      ? { key: str(x.key, 80), name: str(x.name, 80),
+          adult: Boolean(x.adult) } : null)
     .filter((x) => x && x.key && x.name),
   home: async (section, page) => cleanItems(
     (await getJson(`/home?section=${encodeURIComponent(section)}&page=${num(page, 50) || 1}`)).items),
@@ -231,6 +271,7 @@ module.exports = !baseUrl ? null : {
     const data = await getJson(
       `/sources?id=${encodeURIComponent(id)}&detailPath=${encodeURIComponent(detailPath)}&se=${num(se, 100)}&ep=${num(ep, 2000)}`);
     return {
+      adult: Boolean(data.adult || data.isPornographic),
       sources: asArray(data.sources).slice(0, 30)
         .map((x) => x && typeof x === 'object' &&
           /^https?:\/\//i.test(x.url || '') ? {

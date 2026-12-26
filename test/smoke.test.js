@@ -583,7 +583,7 @@ test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () 
   const app = fs.readFileSync('public/app.js', 'utf8');
   // Preferensi ditulis cookie persisten + localStorage, dibaca balik.
   assert.match(app, /max-age=31536000; SameSite=Lax/);
-  assert.match(app, /cookiePref\(k\) \? cookieGet\(k\) : null/);
+  assert.match(app, /if \(cookiePref\(k\)\) \{\s*const c = cookieGet\(k\);/);
   assert.match(app, /if \(cookiePref\(k\)\) cookieSet\(k, v\)/);
   // Sumber tersimpan + dipulihkan.
   assert.match(app, /localStore\.get\('provider'\)/);
@@ -844,16 +844,232 @@ test('audit menyeluruh 2026-12-26: meta adult dari registry, cap konkurensi, WS 
     assert.equal(isPrivateHost(h), true, h);
   }
   const server = fs.readFileSync('server.js', 'utf8');
-  assert.match(server, /providerActive >= 24/);
+  assert.match(server, /createConcurrencyGate\(24, 8\)/);
   assert.match(server, /wsByIp\.get\(wsIp\)/);
   assert.match(server, /joinTimer/);
   assert.match(server, /createHmac\('sha256', roomLogSalt\)/);
   assert.match(server, /<Location>/);
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.match(app, /currentAdult && amHost\) sendSync\('stop'\)/);
-  assert.match(app, /detail\.adult = Boolean\(detail\.adult \|\| isAdult\)/);
+  assert.match(app, /isAdult = Boolean\(detail\.adult \|\| isAdult\);\s*detail\.adult = isAdult;/);
   assert.doesNotMatch(app, /isAdult = Boolean\(item\.adult \|\| adultMode\)/);
   const mb = fs.readFileSync('moviebox.js', 'utf8');
   assert.match(mb, /Array\.isArray\(data\.streams\)/);
   assert.match(mb, /adult: Boolean\(data\.isPornographic\)/);
+});
+
+test('audit v0.20.85 klien: auto-next/attempt, isAdult gabung, host/heartbeat', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  // Toggle OFF + openDetail + ganti provider membatalkan auto-next;
+  // attempt dewasa pending berhenti sesudah register/onReady.
+  assert.match(app, /if \(adultPending\) cancelAutoNext\(true\);/);
+  assert.match(app, /Membuka detail\/judul lain membatalkan hitung mundur auto-next[\s\S]{0,80}cancelAutoNext\(\);/);
+  assert.match(app, /Auto-next episode provider lama[\s\S]{0,80}cancelAutoNext\(true\);/);
+  assert.match(app, /Toggle 18\+ dimatikan selagi register-source terbang[\s\S]{0,120}if \(isAdult && !adultMode\) return;/);
+  assert.match(app, /const loadSources = async[\s\S]{0,160}if \(isAdult && !adultMode\) return;/);
+  // isAdult satu nilai gabungan; adult=1 hanya judul dewasa,
+  // bukan sekadar Mode 18+ nyala.
+  assert.match(app, /let isAdult = Boolean\(item\.adult/);
+  assert.match(app, /isAdult = Boolean\(detail\.adult \|\| isAdult\);/);
+  assert.doesNotMatch(app, /isAdult \|\| adultMode \? '&adult=1'/);
+  assert.doesNotMatch(app, /detail\.adult \|\| adultMode \? '&adult=1'/);
+  assert.match(app, /client\.sources\(detail\.id, detail\.detailPath, se, ep, isAdult\)/);
+  const client = fs.readFileSync('public/moviebox-client.js', 'utf8');
+  assert.match(client, /adult \? '&adult=1' : ''/);
+  assert.match(client, /adult: true, provider: 'moviebox'/);
+  // amHost dihitung ulang reconnect/promosi; heartbeat hanya URL
+  // yang sudah disiarkan, bukan attempt film baru yang pending.
+  assert.match(app, /amHost = Boolean\(hostId && hostId === myId && currentUrl/);
+  assert.match(app, /hostSyncedUrl = '';/);
+  assert.match(app, /amHost = true;\s*hostSyncedUrl = currentUrl;/);
+  assert.match(app, /currentUrl === hostSyncedUrl &&\s*!applyingRemote\) sendSync\('anchor'\)/);
+  // Stop tertelan rate-limit: retry klien + ember server sendiri.
+  assert.match(app, /stopSyncToken/);
+  assert.match(app, /pendingStopSync = true/);
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /msg\.action === 'stop'[\s\S]{0,200}lastStopAt/);
+  assert.match(server, /msg\.action === 'url'[\s\S]{0,200}lastUrlAt/);
+  // Race search vs sections + browseLoading tidak macet.
+  assert.match(app, /Respons sections yang masih terbang[\s\S]{0,80}sectionsSeq\+\+;/);
+  assert.match(app, /function invalidateBrowse\(\) \{\s*browseSeq\+\+;\s*browseLoading = false;/);
+  // Cookie preferensi menang atas localStorage basi; resume dipangkas.
+  assert.match(app, /cookie menang/);
+  assert.match(app, /function pruneResumeKeys/);
+  // CC penonton tidak ditimpa anchor; thumbnail missing tidak bias.
+  assert.match(app, /localCaptionOverride/);
+  assert.match(app, /applyRemoteCaption\(state\)/);
+  assert.match(app, /thumbMissing/);
+  assert.match(app, /lepas DOM hilang sedangkan gagal tetap/);
+});
+
+test('audit v0.20.85 parser: mediaDefinitions, href, poster, token', () => {
+  const { posterFromBlock, unescapeUrl, decodeEntities } =
+    require('../providers/adult-common');
+  assert.equal(decodeEntities({ x: 1 }), '');
+  assert.equal(unescapeUrl('https:\\/\\/cdn.example.com/a.mp4?x=1\\u0026y=2'),
+    'https://cdn.example.com/a.mp4?x=1&y=2');
+  // Poster <video> + srcset URL berkoma.
+  assert.equal(posterFromBlock(
+    '<video poster="https://cdn.example.com/videos/a,b.jpg"></video>'),
+    'https://cdn.example.com/videos/a,b.jpg');
+  assert.equal(posterFromBlock('<img srcset="https://cdn.example.com/videos/small,x.jpg 160w, ' +
+    'https://cdn.example.com/videos/big,y.jpg 320w">'),
+    'https://cdn.example.com/videos/big,y.jpg');
+  // PornHub quality numerik + JSON berjarak.
+  const ph = require('../providers/pornhub');
+  const ps = ph._parseSources('{ "format" : "hls", "quality" : 1080, ' +
+    '"videoUrl" : "https:\\/\\/ev.phncdn.com\\/a.m3u8?x=1\\u0026y=2" }');
+  assert.equal(ps[0].quality, 1080);
+  assert.equal(ps[0].url, 'https://ev.phncdn.com/a.m3u8?x=1&y=2');
+  // MindGeek MP4-only langsung; .m3u8 di query endpoint bukan direct.
+  const yp = require('../providers/youporn');
+  assert.deepEqual(yp._mediaEndpoint('{ "format" : "mp4", "quality" : 720, ' +
+    '"videoUrl" : "https://cdn.ypncdn.com/v.mp4?x=.m3u8" }'),
+    { direct: 'https://cdn.ypncdn.com/v.mp4?x=.m3u8', quality: 720, ext: 'mp4' });
+  assert.equal(yp._mediaEndpoint(
+    '{"format":"mp4","videoUrl":"/media/mp4?f=.m3u8"}').endpoint,
+    'https://www.youporn.com/media/mp4?f=.m3u8');
+  const rt = require('../providers/redtube');
+  assert.equal(rt._mediaEndpoint(
+    '{"format":"mp4","quality":480,"videoUrl":"https://ev.rdtcdn.com/v.mp4"}').ext,
+    'mp4');
+  // Href absolut + kutip tunggal katalog.
+  const xv = require('../providers/xvideos');
+  const items = xv._parseList('<div class="thumb-block">' +
+    "<a href='https://www.xvideos.com/video.abc123/judul'>" +
+    '<img src="https://cdn77.xvideos-cdn.com/videos/1.jpg"></a>' +
+    '<p class="title"><a title="J">J</a></p>' +
+    '<span class="duration">1 min</span></div>');
+  assert.equal(items[0].detailPath, 'abc123~judul');
+  const ypItems = yp._parseList('<div data-testid="video-box">' +
+    "<a href='https://www.youporn.com/watch/12345/x/' aria-label=\"J\">" +
+    '<img src="https://fi1.ypncdn.com/videos/1.jpg"></a></div>');
+  assert.equal(ypItems[0].detailPath, '12345');
+  // boundBlock: judul/durasi footer sesudah blok tidak meracuni item.
+  const poison = xv._parseList('<div class="thumb-block">' +
+    '<a href="/video.abc123/judul-x">x</a>' + ' '.repeat(7000) +
+    '<p class="title"><a title="Footer">Footer</a></p>' +
+    '<span class="duration">99 min</span></div>');
+  assert.equal(poison[0].title, 'judul-x');
+  assert.equal(poison[0].year, '');
+  // SexVid token bukan parameter pertama.
+  const sv = require('../providers/sexvid');
+  const ssrc = sv._parseSources(
+    'https://www.sexvid.xxx/get_file/9/abc/0/1/1_720p.mp4/?foo=1&v-acctoken=xyz&bar=2');
+  assert.equal(ssrc.length, 1);
+  assert.match(ssrc[0].url, /v-acctoken=xyz&bar=2/);
+  // Bentuk upstream objek tidak jadi [object Object].
+  const mb = require('../moviebox');
+  assert.equal(mb._test.toItem({ subjectId: '1', title: { x: 1 } }), null);
+  const custom = require('fs').readFileSync('providers/custom.js', 'utf8');
+  assert.match(custom, /adult: Boolean\(item\.adult \|\| item\.isPornographic\)/);
+  assert.match(custom, /adult: Boolean\(data\.adult \|\| data\.isPornographic\)/);
+});
+
+test('audit v0.20.85 server: cap per-IP, gerbang adult, meta, log, stream', async (t) => {
+  const fs = require('fs');
+  const { createConcurrencyGate, isPrivateHost } = require('../server');
+  const gate = createConcurrencyGate(3, 2);
+  const r1 = gate.acquire('1.1.1.1');
+  const r2 = gate.acquire('1.1.1.1');
+  assert.equal(gate.acquire('1.1.1.1'), null, 'cap per-IP tidak jalan');
+  assert.ok(gate.acquire('2.2.2.2'), 'IP lain ikut kena cap per-IP');
+  assert.equal(gate.acquire('3.3.3.3'), null, 'cap global tidak jalan');
+  r1(); r2();
+  for (const h of ['2001::1', '2001:10::1', '2001:2f::1', '2001:20::1',
+    '100:0:0:0::1']) assert.equal(isPrivateHost(h), true, h);
+  assert.equal(isPrivateHost('100:0:0:1::1'), false);
+  assert.equal(isPrivateHost('2606:4700:4700::1111'), false);
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /Cache-hit\/in-flight di atas tidak kena cap/);
+  assert.match(server, /Sections tidak kena cap konkurensi/);
+  assert.match(server, /sumber 18\+ hanya di Mode 18\+/);
+  assert.match(server, /derivedAdult/);
+  assert.match(server, /\[tanpa-meta\]/);
+  assert.match(server, /Cache-Control', 'private, no-store'/);
+  const mb = fs.readFileSync('moviebox.js', 'utf8');
+  assert.match(mb, /knownAdult && !adultAllowed/);
+  assert.match(mb, /adult: knownAdult/);
+
+  // Integrasi provider palsu campuran normal+dewasa.
+  const providers = require('../providers');
+  if (!providers.get('auditfake')) {
+    providers.register({
+      id: 'auditfake', name: 'AuditFake', lang: 'id', types: ['Movie'],
+      sections: async () => [{ key: 'normal', name: 'Normal' },
+        { key: 'adult:9', name: 'Dewasa' }, { key: 'x', name: 'X', adult: true }],
+      home: async () => [
+        { id: '1', title: 'Normal', poster: '', detailPath: '1', adult: false },
+        { id: '2', title: 'Dewasa', poster: '', detailPath: '2', adult: true }],
+      search: async () => [],
+      detail: async () => ({ id: '2', title: 'Dewasa', adult: true, episodes: [] }),
+      loadLinks: async () => ({ adult: true, captions: [], sources: [{
+        label: 'Fake', quality: 720, codec: '',
+        url: 'https://93.184.216.34/video.mp4', headers: {} }] }),
+    });
+  }
+  process.env.PROXY_ALLOWED_HOSTS = '93.184.216.34';
+  t.after(() => { delete process.env.PROXY_ALLOWED_HOSTS; });
+  const { server: srv, wss } = createAppServer({ repos: [] });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => { wss.close(); srv.close(); });
+  const port = srv.address().port;
+  const a = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const b = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  t.after(() => { a.close(); b.close(); });
+  await Promise.all([new Promise((r) => a.once('open', r)),
+    new Promise((r) => b.once('open', r))]);
+  const aJoinedP = waitFor(a, 'joined');
+  a.send(JSON.stringify({ type: 'join', name: 'Host', room: 'audit85' }));
+  const aJoined = await aJoinedP;
+  const bJoinedP = waitFor(b, 'joined');
+  b.send(JSON.stringify({ type: 'join', name: 'Penonton', room: 'audit85' }));
+  await bJoinedP;
+  const headers = { 'x-room-token': aJoined.roomToken };
+  const sections = await fetch(
+    `http://127.0.0.1:${port}/api/provider/auditfake/sections`,
+    { headers }).then((r) => r.json());
+  assert.deepEqual(sections.sections.map((x) => x.key), ['normal']);
+  const home = await fetch(
+    `http://127.0.0.1:${port}/api/provider/auditfake/home?section=normal`,
+    { headers }).then((r) => r.json());
+  assert.deepEqual(home.items.map((x) => x.title), ['Normal']);
+  const sourcesNormal = await fetch(
+    `http://127.0.0.1:${port}/api/provider/auditfake/sources?id=2&detailPath=2`,
+    { headers });
+  assert.equal(sourcesNormal.status, 502, 'sources dewasa lolos tanpa adult=1');
+  const sourcesAdult = await fetch(
+    `http://127.0.0.1:${port}/api/provider/auditfake/sources?id=2&detailPath=2&adult=1`,
+    { headers }).then((r) => r.json());
+  assert.match(sourcesAdult.sources[0].url, /^\/api\/stream\//);
+  // Sync url tanpa meta: meta registry dewasa tetap sampai penonton
+  // dan judul tidak bocor ke log.
+  const lines = [];
+  const origLog = console.log;
+  console.log = (...args) => lines.push(args.join(' '));
+  let sync;
+  try {
+    const syncP = waitFor(b, 'sync');
+    a.send(JSON.stringify({ type: 'sync', action: 'url',
+      url: sourcesAdult.sources[0].url, title: 'Judul Dewasa Rahasia' }));
+    sync = await syncP;
+  } finally { console.log = origLog; }
+  assert.equal(sync.state.meta.adult, true);
+  assert.ok(!lines.join('\n').includes('Judul Dewasa Rahasia'),
+    'judul 18+ bocor ke log');
+  // Play lalu stop seketika: stop tidak tertelan rate-limit.
+  const stopP = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('stop tertelan')), 3000);
+    b.on('message', (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.type === 'sync' && msg.action === 'stop') {
+        clearTimeout(timer); resolve(msg);
+      }
+    });
+  });
+  a.send(JSON.stringify({ type: 'sync', action: 'play', position: 10 }));
+  a.send(JSON.stringify({ type: 'sync', action: 'stop', position: 10 }));
+  const stop = await stopP;
+  assert.equal(stop.state.url, '');
 });

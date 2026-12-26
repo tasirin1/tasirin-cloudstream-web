@@ -40,8 +40,42 @@ function parseRepos(raw) {
 }
 
 function cleanText(value, max) {
-  return String(value == null ? '' : value).trim().slice(0, max);
+  // Bentuk aneh (objek/array) jangan jadi "[object Object]".
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  return String(value).trim().slice(0, max);
 }
+// Gerbang konkurensi provider: cap global + cap per-IP. Satu IP
+// rakus tidak boleh menghabiskan semua slot global (regresi cap
+// global 24 saja), dan pemanggil yang tidak ke upstream
+// (cache-hit/sections) tidak ikut antre di gerbang ini.
+function createConcurrencyGate(globalMax, perIpMax) {
+  let active = 0;
+  const byIp = new Map();
+  return {
+    acquire(ip) {
+      const key = ip || 'unknown';
+      if (active >= globalMax || (byIp.get(key) || 0) >= perIpMax) {
+        return null;
+      }
+      active++;
+      byIp.set(key, (byIp.get(key) || 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        active--;
+        const left = (byIp.get(key) || 1) - 1;
+        if (left <= 0) byIp.delete(key); else byIp.set(key, left);
+      };
+    },
+    get active() { return active; },
+  };
+}
+const busyError = () => {
+  const err = new Error('server sibuk, tunggu sebentar');
+  err.status = 429;
+  return err;
+};
 
 function cleanRoomCode(value) {
   return cleanText(value, 12).toUpperCase().replace(/[^A-Z0-9-]/g, '');
@@ -74,24 +108,57 @@ function normalizePlugin(plugin, repoName) {
   };
 }
 
+function ipv6Groups(host) {
+  let h = host;
+  const v4 = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const hi = ((Number(v4[1]) << 8) | Number(v4[2])).toString(16);
+    const lo = ((Number(v4[3]) << 8) | Number(v4[4])).toString(16);
+    h = `${h.slice(0, v4.index)}${hi}:${lo}`;
+  }
+  const halves = h.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (left.length + right.length > 8) return null;
+  const groups = [...left,
+    ...Array(8 - left.length - right.length).fill('0'), ...right]
+    .map((x) => parseInt(x || '0', 16));
+  return groups.length === 8 && groups.every((g) => Number.isFinite(g))
+    ? groups : null;
+}
 function isPrivateHost(hostname) {
   const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '')
     .replace(/\.+$/, '');
-  return host === 'localhost' || host.endsWith('.localhost') ||
-    host.endsWith('.local') || host === '::1' || host === '::' ||
-    /^fe[89ab][0-9a-f]:/.test(host) || /^f[cd][0-9a-f]{2}:/.test(host) ||
-    host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
-    /^::[0-9a-f]{1,4}:/.test(host) || host.startsWith('2002:') ||
-    host.startsWith('2001:0:') || host.startsWith('2001:db8:') ||
-    host.startsWith('100::') || /^ff[0-9a-f]{2}:/.test(host) ||
-    /^fe[c-f][0-9a-f]:/.test(host) ||
-    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
+  if (host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local')) return true;
+  if (host.includes(':')) {
+    const g = ipv6Groups(host);
+    if (!g) return true;
+    const [a, b, c] = g;
+    return g.slice(0, 6).every((x) => x === 0) ||
+      (a === 0 && b === 0 && c === 0 && g[3] === 0 && g[4] === 0 &&
+        g[5] === 0xffff) ||
+      (a === 0x64 && b === 0xff9b) ||
+      (a === 0x100 && b === 0 && c === 0 && g[3] === 0) ||
+      (a === 0x2001 && b === 0) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x10) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x20) ||
+      (a === 0x2001 && b === 0xdb8) ||
+      a === 0x2002 ||
+      (a & 0xfe00) === 0xfc00 ||
+      (a & 0xffc0) === 0xfe80 ||
+      (a & 0xff00) === 0xff00;
+  }
+  return /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
     /^(22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(host) ||
     /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
-    /^\d+$/.test(host) || /^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,}$/.test(host) && host.startsWith('::');
+    /^\d+$/.test(host);
 }
+
 
 async function assertPublicHost(hostname) {
   if (isPrivateHost(hostname)) throw new Error('host tidak diizinkan');
@@ -518,7 +585,8 @@ function createAppServer(options = {}) {
       label: cleanText(body.label, 60), codec: cleanText(body.codec, 30),
       quality: Number(body.quality) || 0, ext: cleanText(body.ext, 10),
       via: cleanText(body.via, 20), origin: cleanText(body.origin, 20),
-      title: body.adult === true ? '[18+]' : cleanText(body.title, 120),
+      // adult tak diketahui (klien lama) ikut dimask, bukan bocor.
+      title: body.adult === false ? cleanText(body.title, 120) : '[18+]',
       probe: cleanText(body.probe, 200),
       error: cleanText(body.error, 200),
       support: cleanText(body.support, 60),
@@ -600,6 +668,7 @@ function createAppServer(options = {}) {
   });
 
   // ---- MovieBox: menu kategori, pencarian, detail, sumber putar ----
+  const providerGate = createConcurrencyGate(24, 8);
   const movieCache = new Map();
   const movieInFlight = new Map();
   const movieNewKeysByIp = new Map();
@@ -633,8 +702,12 @@ function createAppServer(options = {}) {
         }
       }
     }
+    // Cache-hit/in-flight di atas tidak kena cap; hanya fetch
+    // upstream baru yang mengambil slot global+per-IP.
+    const release = providerGate.acquire(ip);
+    if (!release) throw busyError();
     const promise = cachedInner(key, ttlMs, fn, store, recordNewKey)
-      .finally(() => movieInFlight.delete(key));
+      .finally(() => { release(); movieInFlight.delete(key); });
     movieInFlight.set(key, promise);
     return promise;
   }
@@ -662,16 +735,15 @@ function createAppServer(options = {}) {
     movieCache.set(key, { at: Date.now(), value });
     return value;
   }
-  let providerActive = 0;
   const movieRoute = (fn) => async (req, res) => {
     const started = Date.now();
-    if (providerActive >= 24) {
-      res.status(429).json({ error: 'server sibuk, tunggu sebentar' });
-      return;
-    }
-    providerActive++;
     try {
       const data = await fn(req);
+      // Item dewasa dari provider campuran (custom/MovieBox) tidak
+      // keluar di katalog normal, konsisten dengan gerbang detail.
+      if (data && Array.isArray(data.items) && req.query.adult !== '1') {
+        data.items = data.items.filter((item) => !(item && item.adult));
+      }
       const count = Array.isArray(data && data.items) ? data.items.length
         : Array.isArray(data && data.sources) ? data.sources.length
         : Array.isArray(data && data.episodes) ? data.episodes.length : undefined;
@@ -711,8 +783,10 @@ function createAppServer(options = {}) {
         path: req.path, durationMs: Date.now() - started,
         error: cleanText(err.message || err, 300),
       });
-      res.status(502).json({ error: 'sumber gagal dimuat' });
-    } finally { providerActive--; }
+      res.status(err.status === 429 ? 429 : 502)
+        .json({ error: err.status === 429
+          ? 'server sibuk, tunggu sebentar' : 'sumber gagal dimuat' });
+    }
   };
 
   // Rute provider ala CloudStream; /api/movie/* tetap sebagai alias
@@ -739,7 +813,14 @@ function createAppServer(options = {}) {
       }
     });
   app.get(['/api/movie/sections', '/api/provider/:provider/sections'],
-    rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => ({ sections: (await providerOf(req).sections() || []).slice(0, 50) })));
+    rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => ({
+      // Sections tidak kena cap konkurensi (lokal/statis) dan
+      // section dewasa disembunyikan di mode normal.
+      sections: ((await providerOf(req).sections()) || []).slice(0, 50)
+        .filter((section) => req.query.adult === '1' ||
+          !(section && (section.adult ||
+            /^adult:/i.test(String(section.key || ''))))),
+    })));
   app.get(['/api/movie/home', '/api/provider/:provider/home'], rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => {
     const provider = providerOf(req);
     const firstSection = ((await provider.sections()) || [])[0];
@@ -749,7 +830,7 @@ function createAppServer(options = {}) {
       throw new Error('section 18+ hanya di Mode 18+');
     }
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
-    return cached(`${provider.id}:home:${section}:${page}`, 5 * 60 * 1000, async () => ({
+    return cached(`${provider.id}:home:${req.query.adult === '1' ? '18:' : ''}${section}:${page}`, 5 * 60 * 1000, async () => ({
       items: (await provider.home(section, page) || []).slice(0, 100),
     }), req.ip || '');
   }));
@@ -798,7 +879,12 @@ function createAppServer(options = {}) {
     const existingId = streamByKey.get(key);
     const existing = existingId && streamRegistry.get(existingId);
     if (existing && existing.expires > Date.now()) {
-      if (meta) existing.meta = meta;
+      if (meta) {
+        // Registrasi ulang tidak boleh menurunkan flag dewasa.
+        existing.meta = { ...(existing.meta || {}), ...meta,
+          adult: Boolean((existing.meta && existing.meta.adult) ||
+            meta.adult) };
+      }
       existing.lastUsed = Date.now();
       if (parentUrl) existing.parentUrl = String(parentUrl);
       existing.expires = Date.now() + 6 * 3600 * 1000;
@@ -1196,11 +1282,18 @@ function createAppServer(options = {}) {
     // (dedupe in-flight), sesudah selesai resolve berikutnya segar.
     const fresh = true;
     const fromCache = false;
-    const sourcesKey = `${provider.id}:${id}:${detailPath}:${se}:${ep}`;
+    const adultAllowed = req.query.adult === '1';
+    const sourcesKey = `${provider.id}:${adultAllowed ? '18:' : ''}` +
+      `${id}:${detailPath}:${se}:${ep}`;
     let sourcesPromise = sourcesInFlight.get(sourcesKey);
     if (!sourcesPromise) {
+      // Hanya resolve baru yang kena cap global+per-IP; pengikut
+      // dedupe in-flight tidak ikut 429.
+      const release = providerGate.acquire(req.ip || '');
+      if (!release) throw busyError();
       sourcesPromise = Promise.resolve()
-        .then(() => provider.loadLinks(id, detailPath, se, ep));
+        .then(() => provider.loadLinks(id, detailPath, se, ep, adultAllowed))
+        .finally(() => release());
       if (sourcesInFlight.size < 200) {
         sourcesInFlight.set(sourcesKey, sourcesPromise
           .finally(() => sourcesInFlight.delete(sourcesKey)));
@@ -1208,9 +1301,17 @@ function createAppServer(options = {}) {
       }
     }
     const sources = await sourcesPromise;
+    // Provider campuran bisa menandai hasil dewasa (MovieBox
+    // isPornographic/custom adult): tanpa adult=1 ditolak di sini
+    // juga, konsisten dengan gerbang detail.
+    const resultAdult = Boolean(provider.adult ||
+      (!Array.isArray(sources) && sources && sources.adult));
+    if (resultAdult && !adultAllowed) {
+      throw new Error('sumber 18+ hanya di Mode 18+');
+    }
     const sourceList = Array.isArray(sources) ? sources : (sources.sources || []);
     const captions = Array.isArray(sources) ? [] : (sources.captions || []);
-    noteSources('server', sourceList, provider.adult || req.query.adult === '1'
+    noteSources('server', sourceList, resultAdult || adultAllowed
       ? { se, ep, cached: fromCache, fresh, adult: true }
       : { id, detailPath, se, ep, cached: fromCache, fresh });
     return {
@@ -1242,7 +1343,7 @@ function createAppServer(options = {}) {
           kind,
           // Semua lewat proksi server; directUrl tidak lagi dikirim.
           url: registerStream(s.url, s.headers, '',
-            { adult: Boolean(provider.adult || req.query.adult === '1'),
+            { adult: Boolean(resultAdult || adultAllowed),
               provider: provider.id }),
           directUrl: '',
         };
@@ -1299,12 +1400,23 @@ function createAppServer(options = {}) {
     const headers = {};
     const signCookie = cleanText(body.signCookie, 1000);
     if (signCookie) headers.Cookie = signCookie;
+    // Meta tidak lagi null: host CDN dewasa menurunkan provider+
+    // adult, flag klien hanya bisa menaikkan, bukan menurunkan.
+    const derivedProvider = posterProviderOf(hostOf(url));
+    const derivedAdult = derivedProvider !== 'moviebox' &&
+      derivedProvider !== 'lainnya';
+    const meta = {
+      adult: Boolean(derivedAdult || body.adult === true),
+      provider: cleanText(derivedAdult ? derivedProvider
+        : body.provider, 40),
+    };
     logEvent('register-source', {
-      ok: true, host: hostOf(url),
+      ok: true, host: hostOf(url), adult: meta.adult,
+      provider: meta.provider,
       ext: url.toLowerCase().split('?')[0].split('.').pop().slice(0, 10),
       signCookie: Boolean(signCookie),
     });
-    res.json({ url: registerStream(url, headers) });
+    res.json({ url: registerStream(url, headers, '', meta) });
   });
 
   async function readChunkIdle(reader, idleMs = 30000) {
@@ -1325,6 +1437,9 @@ function createAppServer(options = {}) {
   const activeStreamsByIp = new Map();
   const stream404Hits = new Map();
   const streamHandlerInner = async (req, res) => {
+    // URL capability stream tidak boleh disimpan cache browser/
+    // perantara mana pun.
+    res.setHeader('Cache-Control', 'private, no-store');
     const registered = streamRegistry.get(req.params.id);
     // Segmen DASH/HLS relatif: /api/stream/<id>/<path segmen> diteruskan
     // ke folder yang sama di CDN, host wajib sama dengan URL terdaftar.
@@ -1746,6 +1861,8 @@ function createAppServer(options = {}) {
     let joined = null;
     let lastChatAt = 0;
     let lastSyncAt = 0;
+    let lastStopAt = 0;
+    let lastUrlAt = 0;
     let lastAnchorAt = 0;
     let lastPingAt = 0;
     let joinAttempts = 0;
@@ -1882,11 +1999,20 @@ function createAppServer(options = {}) {
         if (msg.action === 'anchor') {
           if (now - lastAnchorAt < 2000) return;
           lastAnchorAt = now;
+        } else if (msg.action === 'stop') {
+          // Stop punya ember sendiri: play/pause sesaat sebelumnya
+          // tidak boleh menelan stop (penonton jalan terus).
+          if (now - lastStopAt < 200) return;
+          lastStopAt = now;
+        } else if (msg.action === 'url') {
+          // Url juga ember sendiri: stop sesaat sebelumnya tidak
+          // menelan film baru.
+          if (now - lastUrlAt < 500) return;
+          lastUrlAt = now;
         } else {
           if ((msg.action === 'play' || msg.action === 'pause' ||
-               msg.action === 'caption' || msg.action === 'stop') &&
+               msg.action === 'caption' || msg.action === 'seek') &&
               now - lastSyncAt < 200) return;
-          if ((msg.action === 'seek' || msg.action === 'url') && now - lastSyncAt < (msg.action === 'url' ? 500 : 200)) return;
           lastSyncAt = now;
         }
         const state = room.state;
@@ -1925,7 +2051,17 @@ function createAppServer(options = {}) {
             provider: cleanText((registeredStream.meta &&
               registeredStream.meta.provider) || msg.meta.provider, 40),
             mode: 'proksi',
-          } : null;
+          } : (registeredStream.meta ? {
+            // Klien tanpa meta: meta registry (turunan host CDN/
+            // provider) tetap dipakai, gerbang 18+ penonton jalan
+            // dan judul dewasa tidak bocor ke log.
+            id: '', detailPath: '', se: 0, ep: 0, label: '',
+            quality: 0, kind: '', ext: '', captionUrl: '',
+            captionLang: '',
+            adult: Boolean(registeredStream.meta.adult),
+            provider: cleanText(registeredStream.meta.provider, 40),
+            mode: 'proksi',
+          } : null);
           room.hostId = joined.id;
           room.hostSeenAt = now;
           state.position = 0;
@@ -1962,7 +2098,8 @@ function createAppServer(options = {}) {
           logEvent('room-sync', {
             room: roomLogId(room.code), name, action: msg.action,
             title: state.meta && state.meta.adult ? '[18+]'
-              : cleanText(state.title, 80),
+              : state.meta ? cleanText(state.title, 80)
+              : '[tanpa-meta]',
             position: Math.round(state.position),
             ...(state.meta ? { label: state.meta.label, quality: state.meta.quality, mode: state.meta.mode } : {}),
           });
@@ -2073,5 +2210,5 @@ if (require.main === module) {
 module.exports = {
   createAppServer, parseRepos, normalizePlugin, fetchCatalog, cleanRoomCode,
   sourceKind, directEligible, isPrivateHost, guardedLookup, clientIpFromXff,
-  posterProviderOf,
+  posterProviderOf, createConcurrencyGate,
 };

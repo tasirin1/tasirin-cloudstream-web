@@ -4,7 +4,7 @@
 // tangga paling banyak ditonton, terverifikasi 2026-12-26 keluar item
 // + sumber HLS/MP4); kategori lain via /search/<kata> (terverifikasi).
 const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock, safeDecode } = require('./adult-common');
-const { boundBlock } = require('./adult-common');
+const { boundBlock, unescapeUrl } = require('./adult-common');
 const BASE = 'https://www.xnxx.com';
 const HOSTS = ['www.xnxx.com', 'xnxx.com'];
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -28,8 +28,9 @@ function sectionPath(key, page, now = new Date()) {
 const get = (path) => fetchPage(BASE, path, HOSTS, 'xnxx');
 function parseList(html) {
   const items = []; const seen = new Set();
-  for (const block of String(html || '').split('thumb-block').slice(1)) {
-    const link = /href="\/video-([a-z0-9]+)\/([^"]+)"/i.exec(block);
+  for (const rawBlock of String(html || '').split('thumb-block').slice(1)) {
+    const block = boundBlock(rawBlock);
+    const link = /href=["'](?:https?:\/\/[^/'"]+)?\/video-([a-z0-9]+)\/([^"']+)["']/i.exec(block);
     if (!link || seen.has(link[1])) continue;
     const slug = safeDecode(link[2]).replace(/[^A-Za-z0-9._~-]/g, '')
       .slice(0, 150) || 'video';
@@ -37,7 +38,7 @@ function parseList(html) {
       /alt="([^"]*)"/i.exec(block);
     const title = decodeEntities(titleMatch ? titleMatch[1] : slug);
     if (!title) continue;
-    const poster = posterFromBlock(boundBlock(block));
+    const poster = posterFromBlock(block);
     const dur = (/<span class="duration">([^<]+)<\/span>/i.exec(block) || [])[1] || '';
     seen.add(link[1]);
     items.push({ id: link[1], title, poster,
@@ -57,7 +58,7 @@ function parseDetail(html, detailPath) {
 }
 function parseSources(html) {
   const pick = (n) => { const m = new RegExp(`html5player\\.${n}\\('([^']*)'\\)`).exec(html);
-    return m ? m[1].replace(/&amp;/g, '&') : ''; };
+    return m ? unescapeUrl(m[1]) : ''; };
   const headers = { Referer: `${BASE}/`, 'User-Agent': UA };
   const out = [];
   const hls = pick('setVideoHLS'), high = pick('setVideoUrlHigh'), low = pick('setVideoUrlLow');

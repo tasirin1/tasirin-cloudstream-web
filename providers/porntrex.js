@@ -3,7 +3,7 @@
 // Trending /most-popular/, kategori/cari /search/<kata>/, sumber MP4
 // get_file per kualitas (terverifikasi 2026-12-26 Range 206).
 const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
-const { boundBlock } = require('./adult-common');
+const { boundBlock, unescapeUrl } = require('./adult-common');
 const BASE = 'https://www.porntrex.com';
 const HOSTS = ['www.porntrex.com', 'porntrex.com'];
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -25,13 +25,14 @@ function sectionPath(key, page) {
 const get = (path) => fetchPage(BASE, path, HOSTS, 'porntrex');
 function parseList(html) {
   const items = []; const seen = new Set();
-  for (const block of String(html || '').split('thumb-item').slice(1)) {
-    const link = /href="https:\/\/www\.porntrex\.com\/video\/(\d+)\/([^"]+)"/i.exec(block);
+  for (const rawBlock of String(html || '').split('thumb-item').slice(1)) {
+    const block = boundBlock(rawBlock);
+    const link = /href=["'](?:https?:\/\/(?:www\.)?porntrex\.com)?\/video\/(\d+)\/([^"']+)["']/i.exec(block);
     if (!link || seen.has(link[1])) continue;
     const slug = link[2].replace(/[^A-Za-z0-9._~-]/g, '').slice(0, 150) || 'video';
     const title = decodeEntities((/alt="([^"]*)"/i.exec(block) || [])[1] || slug);
     if (!title) continue;
-    const poster = posterFromBlock(boundBlock(block));
+    const poster = posterFromBlock(block);
     const dur = (/class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(block) || [])[1] || '';
     seen.add(link[1]);
     items.push({ id: link[1], title, poster, year: decodeEntities(dur),
@@ -55,7 +56,7 @@ function parseSources(html) {
   const re = /https:\/\/www\.porntrex\.com\/get_file\/[^"']+?\/(\d+)(?:_(\d+)p)?\.mp4\//g;
   let m;
   while ((m = re.exec(html))) {
-    const url = m[0].replace(/&amp;/g, '&');
+    const url = unescapeUrl(m[0]);
     if (seen.has(url)) continue;
     seen.add(url);
     const q = Number(m[2]) || 480;

@@ -7,7 +7,7 @@
 // detailPath = "<eid>~<slug>" (tanpa garis miring, lolos sanitasi rute).
 const { UA, decodeEntities, fetchPage: fetchAdult, posterFromBlock,
   safeDecode } = require('./adult-common');
-const { boundBlock } = require('./adult-common');
+const { boundBlock, unescapeUrl } = require('./adult-common');
 const BASE = 'https://www.xvideos.com';
 
 // [key, label, path dasar] — slug tag terverifikasi keluar item
@@ -73,8 +73,9 @@ function parseList(html) {
   const items = [];
   const seen = new Set();
   const blocks = String(html || '').split('thumb-block');
-  for (const block of blocks.slice(1)) {
-    const link = /href="\/video\.([a-z0-9]+)\/(?:\d+\/0\/)?([^"]+)"/i
+  for (const rawBlock of blocks.slice(1)) {
+    const block = boundBlock(rawBlock);
+    const link = /href=["'](?:https?:\/\/[^/'"]+)?\/video\.([a-z0-9]+)\/(?:\d+\/0\/)?([^"']+)["']/i
       .exec(block);
     if (!link) continue;
     const eid = link[1];
@@ -85,7 +86,7 @@ function parseList(html) {
       /<p class="title"><a[^>]*>([^<]*)/i.exec(block);
     const title = decodeEntities(titleMatch ? titleMatch[1] : slug);
     if (!title) continue;
-    const poster = posterFromBlock(boundBlock(block));
+    const poster = posterFromBlock(block);
     const durationMatch = /<span class="duration">([^<]+)<\/span>/i.exec(block);
     seen.add(eid);
     items.push({
@@ -125,7 +126,7 @@ function parseDetail(html, detailPath) {
 function parseSources(html) {
   const pick = (name) => {
     const m = new RegExp(`html5player\\.${name}\\('([^']*)'\\)`).exec(html);
-    return m ? m[1].replace(/&amp;/g, '&') : '';
+    return m ? unescapeUrl(m[1]) : '';
   };
   const headers = { Referer: `${BASE}/`, 'User-Agent': UA };
   const sources = [];

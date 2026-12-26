@@ -24,24 +24,57 @@ function is6to4Private(host) {
   const a = parseInt(m[1], 16); const b = parseInt(m[2], 16);
   return isPrivateHost(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
 }
+function ipv6Groups(host) {
+  let h = host;
+  const v4 = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const hi = ((Number(v4[1]) << 8) | Number(v4[2])).toString(16);
+    const lo = ((Number(v4[3]) << 8) | Number(v4[4])).toString(16);
+    h = `${h.slice(0, v4.index)}${hi}:${lo}`;
+  }
+  const halves = h.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (left.length + right.length > 8) return null;
+  const groups = [...left,
+    ...Array(8 - left.length - right.length).fill('0'), ...right]
+    .map((x) => parseInt(x || '0', 16));
+  return groups.length === 8 && groups.every((g) => Number.isFinite(g))
+    ? groups : null;
+}
 function isPrivateHost(hostname) {
   const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '')
     .replace(/\.+$/, '');
-  return host === 'localhost' || host.endsWith('.localhost') ||
-    host.endsWith('.local') || host === '::1' || host === '::' ||
-    /^fe[89ab][0-9a-f]:/.test(host) || /^f[cd][0-9a-f]{2}:/.test(host) ||
-    host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
-    /^::[0-9a-f]{1,4}:/.test(host) || host.startsWith('2002:') ||
-    host.startsWith('2001:0:') || host.startsWith('2001:db8:') ||
-    host.startsWith('100::') || /^ff[0-9a-f]{2}:/.test(host) ||
-    /^fe[c-f][0-9a-f]:/.test(host) ||
-    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
+  if (host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local')) return true;
+  if (host.includes(':')) {
+    const g = ipv6Groups(host);
+    if (!g) return true;
+    const [a, b, c] = g;
+    return g.slice(0, 6).every((x) => x === 0) ||
+      (a === 0 && b === 0 && c === 0 && g[3] === 0 && g[4] === 0 &&
+        g[5] === 0xffff) ||
+      (a === 0x64 && b === 0xff9b) ||
+      (a === 0x100 && b === 0 && c === 0 && g[3] === 0) ||
+      (a === 0x2001 && b === 0) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x10) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x20) ||
+      (a === 0x2001 && b === 0xdb8) ||
+      a === 0x2002 ||
+      (a & 0xfe00) === 0xfc00 ||
+      (a & 0xffc0) === 0xfe80 ||
+      (a & 0xff00) === 0xff00;
+  }
+  return /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
     /^(22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(host) ||
     /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
-    /^\d+$/.test(host) || /^[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,}$/.test(host) && host.startsWith('::');
+    /^\d+$/.test(host);
 }
+
 const deadlineStore = new AsyncLocalStorage();
 const deadlineExpired = () => {
   const deadline = deadlineStore.getStore();
@@ -540,11 +573,14 @@ const WESTERN_COUNTRIES = new Set([
   'greece', 'czech', 'romania', 'hungary', 'iceland', 'russia', 'ukraine',
 ]);
 
+// Bentuk upstream aneh (objek/array) jangan jadi "[object Object]".
+const textOf = (value) => (typeof value === 'string' ||
+  typeof value === 'number' ? String(value) : '');
 function allowedContent(item, strictWestern = false, adult = false, allowIndia = false) {
-  const title = String(item.title || item.name || '').trim();
+  const title = textOf(item.title || item.name).trim();
   if (!title || (!adult && item.isPornographic)) return false;
-  const country = String(item.countryName || '').trim().toLowerCase();
-  const hay = `${title} ${country} ${item.genre || ''}`.toLowerCase();
+  const country = textOf(item.countryName).trim().toLowerCase();
+  const hay = `${title} ${country} ${textOf(item.genre)}`.toLowerCase();
   if (!adult && (['porn', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w)) || /\bxxx\b/.test(hay))) return false;
   const indiaJunk = ['india', 'pakistan', 'bangladesh', 'nepal', 'sri lanka', 'bollywood',
     'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'punjabi', 'bhojpuri', 'marathi', 'gujarati'];
@@ -568,9 +604,9 @@ function toItem(item, { filterContent = true, strictWestern = false, adult = fal
     poster: item.cover && /^https?:\/\//.test(item.cover.url || '')
       ? String(item.cover.url).slice(0, 2000) : '',
     year: String(item.releaseDate || '').slice(0, 4),
-    genre: String(item.genre || ''),
-    country: String(item.countryName || ''),
-    rating: String(item.imdbRatingValue || ''),
+    genre: textOf(item.genre),
+    country: textOf(item.countryName),
+    rating: textOf(item.imdbRatingValue),
     // Detail API mobile dikunci subjectId; slug asli baru diketahui dari
     // detailUrl sesudah detail dimuat, jadi kunci item = id.
     detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
@@ -882,14 +918,14 @@ async function mobileDetailFull(detailPath) {
 
   return {
     id: String(data.subjectId || id),
-    title: String(data.title || data.name || '').split('[')[0].trim(),
+    title: textOf(data.title || data.name).split('[')[0].trim(),
     type: isSeries ? 'series' : 'movie',
-    poster: data.cover && data.cover.url ? data.cover.url : '',
-    year: String(data.releaseDate || '').slice(0, 4),
-    genre: String(data.genre || ''),
-    country: String(data.countryName || ''),
-    rating: String(data.imdbRatingValue || ''),
-    description: String(data.description || ''),
+    poster: data.cover && typeof data.cover.url === 'string' ? data.cover.url : '',
+    year: textOf(data.releaseDate).slice(0, 4),
+    genre: textOf(data.genre),
+    country: textOf(data.countryName),
+    rating: textOf(data.imdbRatingValue),
+    description: textOf(data.description),
     detailPath: slugOf(data.detailUrl) || String(data.detailPath || id),
     adult: Boolean(data.isPornographic), provider: 'moviebox',
     dubs,
@@ -919,12 +955,13 @@ async function detailInner(detailPath) {
   }
   if (isSeries && !episodes.length) episodes.push({ se: 1, ep: 1, name: 'Episode 1' });
   return {
-    id: String(subject.subjectId || ''), title: String(subject.title || '').trim(),
+    id: textOf(subject.subjectId), title: textOf(subject.title).trim(),
     type: isSeries ? 'series' : 'movie',
-    poster: subject.cover && subject.cover.url ? subject.cover.url : '',
-    year: String(subject.releaseDate || '').slice(0, 4), genre: String(subject.genre || ''),
-    country: String(subject.countryName || ''), rating: String(subject.imdbRatingValue || ''),
-    description: String(subject.description || ''), detailPath: String(subject.detailPath || detailPath),
+    poster: subject.cover && typeof subject.cover.url === 'string' ? subject.cover.url : '',
+    year: textOf(subject.releaseDate).slice(0, 4), genre: textOf(subject.genre),
+    country: textOf(subject.countryName), rating: textOf(subject.imdbRatingValue),
+    description: textOf(subject.description),
+    detailPath: textOf(subject.detailPath) || detailPath,
     adult: Boolean(subject.isPornographic), provider: 'moviebox',
     dubs: (Array.isArray(subject.dubs) ? subject.dubs : []).filter(Boolean).map((d) => ({ id: String(d.subjectId || ''), label: String(d.lanName || ''), detailPath: String(d.detailPath || '') })).filter((d) => d.id),
     episodes,
@@ -1025,16 +1062,24 @@ async function webPlayJson(host, endpoint, sid, slug, se, ep) {
   return readJsonCapped(r);
 }
 
-async function sources(id, detailPath, se = 0, ep = 0) {
+async function sources(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
   // Deadline total: waterfall berhenti dan mengembalikan yang sudah
   // terkumpul, bukan menggantung menit-menitan.
   return deadlineStore.run(Date.now() + 45000,
-    () => sourcesInner(id, detailPath, se, ep));
+    () => sourcesInner(id, detailPath, se, ep, adultAllowed));
 }
-async function sourcesInner(id, detailPath, se = 0, ep = 0) {
+async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
   const h5 = detailPath && !/^\d+$/.test(String(detailPath))
     ? await detail(detailPath).catch(() => null) : null;
   const info = h5 ? {} : await mobileDetail(id).catch(() => ({}));
+  // Gerbang konsisten dengan detail: judul yang diketahui dewasa
+  // (isPornographic) tidak boleh keluar lewat /sources tanpa
+  // adult=1, dan flag-nya diteruskan ke meta stream server.
+  const knownAdult = Boolean((h5 && h5.adult) ||
+    (info && info.isPornographic));
+  if (knownAdult && !adultAllowed) {
+    throw new Error('sumber 18+ hanya di Mode 18+');
+  }
   const dubs = h5 && h5.dubs.length ? h5.dubs : dubsOf(info);
   const wanted = [];
   const pick = (pattern) => {
@@ -1191,7 +1236,8 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0) {
     /original/i.test(s.label) ? 1 :
     /indonesian sub/i.test(s.label) ? 2 : 3;
   out.sort((a, b) => labelRank(a) - labelRank(b) || a.seq - b.seq);
-  return out.map(({ seq: _seq, ...rest }) => rest);
+  return { sources: out.map(({ seq: _seq, ...rest }) => rest),
+    captions: [], adult: knownAdult };
 }
 
 module.exports = {

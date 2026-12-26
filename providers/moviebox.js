@@ -15,6 +15,7 @@ module.exports = {
   search: (query, page, adult) => moviebox.search(query, page, adult),
   detail: (detailPath) => moviebox.detail(detailPath),
   // loadLinks ala CloudStream: daftar sumber putar + header-nya.
-  loadLinks: (id, detailPath, se, ep) => moviebox.sources(id, detailPath, se, ep),
+  loadLinks: (id, detailPath, se, ep, adult) =>
+    moviebox.sources(id, detailPath, se, ep, adult),
   clientToken: () => moviebox.clientToken(),
 };

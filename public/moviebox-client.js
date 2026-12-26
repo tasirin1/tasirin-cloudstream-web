@@ -405,7 +405,7 @@ window.MovieBoxClient = (() => {
 
   let sourcesSeq = 0;
   let sourcesAbort = null;
-  function sources(id, detailPath, se = 0, ep = 0) {
+  function sources(id, detailPath, se = 0, ep = 0, adult = false) {
     // Permintaan baru membatalkan run basi dan langsung jalan, tidak
     // mengantre di belakang run lama. Diag/caption per-run (ctx) jadi
     // run basi yang masih menyelesaikan diri tidak menimpa yang baru.
@@ -413,7 +413,7 @@ window.MovieBoxClient = (() => {
     if (sourcesAbort) sourcesAbort.abort();
     sourcesAbort = new AbortController();
     const ctx = { seq, signal: sourcesAbort.signal, diag: [], captions: [] };
-    const inner = sourcesInner(id, detailPath, se, ep, ctx);
+    const inner = sourcesInner(id, detailPath, se, ep, ctx, adult);
     let timer = null;
     return Promise.race([
       inner,
@@ -428,7 +428,7 @@ window.MovieBoxClient = (() => {
     ]).finally(() => clearTimeout(timer));
   }
 
-  async function sourcesInner(id, detailPath, se = 0, ep = 0, ctx) {
+  async function sourcesInner(id, detailPath, se = 0, ep = 0, ctx, adult = false) {
     const isCurrent = () => ctx.seq === sourcesSeq && !ctx.signal.aborted;
     const subject = await detail(detailPath, ctx).catch(() => ({}));
     const dubs = (subject.dubs || []).filter(Boolean).map((d) => ({
@@ -467,7 +467,10 @@ window.MovieBoxClient = (() => {
       try {
         const data = await fetch(
           `/api/provider/moviebox/sources?id=${encodeURIComponent(id)}` +
-          `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
+          `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}` +
+          // adult=1 hanya untuk judul yang memang dewasa, bukan
+          // sekadar Mode 18+ nyala (film normal ikut tertandai).
+          `${adult ? '&adult=1' : ''}`
           , { signal: fetchSignal(30000, ctx.signal),
               headers: { 'x-room-token': roomToken } })
           .then((r) => readJsonCapped(r)) || {};
@@ -547,7 +550,8 @@ window.MovieBoxClient = (() => {
     const seen = new Set(); const out = [];
     for (const item of raw || []) {
       if (!item || !item.subjectId || seen.has(String(item.subjectId))) continue;
-      const title = String(item.title || item.name || '').trim();
+      const title = String(typeof item.title === 'string' ? item.title
+        : typeof item.name === 'string' ? item.name : '').trim();
       if (!title) continue;
       seen.add(String(item.subjectId));
       out.push({
@@ -558,6 +562,7 @@ window.MovieBoxClient = (() => {
         genre: String(item.genre || ''), country: String(item.countryName || ''),
         rating: String(item.imdbRatingValue || ''),
         detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
+        adult: true, provider: 'moviebox',
       });
     }
     return out;

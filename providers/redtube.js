@@ -6,7 +6,8 @@
 // Trending = searchVideos ordering=mostviewed (tanpa kata cari ordering
 // diabaikan API dan hasilnya terbaru; kata generik "sex" memberi tangga
 // paling banyak ditonton dunia, terverifikasi views puluhan juta).
-const { UA, decodeEntities, fetchPage, pageOf } = require('./adult-common');
+const { UA, decodeEntities, fetchPage, pageOf, mediaEndpointOf,
+  unescapeUrl } = require('./adult-common');
 const API = 'https://api.redtube.com';
 const EMBED = 'https://embed.redtube.com';
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -33,9 +34,13 @@ function sectionSearch(key) {
 function toItem(v) {
   const id = String(v.video_id || '');
   if (!/^\d+$/.test(id) || !v.title) return null;
+  const poster = [v.default_thumb, v.thumb]
+    .find((x) => typeof x === 'string') || '';
   return { id, title: decodeEntities(v.title),
-    poster: String(v.default_thumb || v.thumb || ''),
-    year: String(v.duration || ''), type: 'movie', rating: '',
+    poster,
+    year: typeof v.duration === 'string' ||
+      typeof v.duration === 'number' ? String(v.duration) : '',
+    type: 'movie', rating: '',
     adult: true, provider: 'redtube', detailPath: id };
 }
 function parseApi(text) {
@@ -55,18 +60,7 @@ async function catalog(search, page) {
   return items;
 }
 function mediaEndpoint(html) {
-  const re = /"format":"(hls|mp4)"[^}]*?"videoUrl":"([^"]+)"|"videoUrl":"([^"]+)"[^}]*?"format":"(hls|mp4)"/g;
-  let m; let fallback = '';
-  while ((m = re.exec(html))) {
-    const fmt = m[1] || m[4];
-    let url = (m[2] || m[3]).replace(/\\\//g, '/').replace(/&amp;/g, '&');
-    if (url.startsWith('/')) url = EMBED + url;
-    if (!/^https:\/\//.test(url)) continue;
-    if (/\.m3u8/.test(url)) return { direct: url };
-    if (fmt === 'hls') return { endpoint: url };
-    if (!fallback) fallback = url;
-  }
-  return fallback ? { endpoint: fallback } : {};
+  return mediaEndpointOf(html, EMBED);
 }
 function parseMediaJson(text) {
   const headers = { Referer: 'https://www.redtube.com/', 'User-Agent': UA };
@@ -74,7 +68,7 @@ function parseMediaJson(text) {
   let rows = [];
   try { rows = JSON.parse(text); } catch { rows = []; }
   for (const row of Array.isArray(rows) ? rows : []) {
-    const url = String((row && row.videoUrl) || '').replace(/\\\//g, '/');
+    const url = unescapeUrl((row && row.videoUrl) || '');
     if (!/^https:\/\//.test(url) || seen.has(url)) continue;
     seen.add(url);
     const q = Number(row && row.quality) || Number(row && row.height) || 480;
@@ -110,9 +104,10 @@ module.exports = {
   loadLinks: async (id, dp) => {
     const vid = validId(dp || id);
     const html = await embedGet(`/?id=${vid}`);
-    const { direct, endpoint } = mediaEndpoint(html);
+    const { direct, endpoint, quality, ext } = mediaEndpoint(html);
     if (direct) {
-      return { sources: [{ label: 'RedTube HLS 🔞', quality: 720,
+      return { sources: [{ label: `RedTube ${ext === 'mp4' ? 'MP4' : 'HLS'} 🔞`,
+        quality: quality || 720,
         codec: '', url: direct, via: 'redtube',
         headers: { Referer: 'https://www.redtube.com/', 'User-Agent': UA } }],
       captions: [] };

@@ -3,7 +3,8 @@
 // Beranda = Most Viewed This Month (trending), kategori /c/<slug>/,
 // sumber MP4 get_file bertoken v-acctoken (terverifikasi 2026-12-26
 // Range 206; tanpa token 403, jadi hanya URL bertoken yang dipakai).
-const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
+const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock,
+  unescapeUrl } = require('./adult-common');
 const BASE = 'https://www.sexvid.xxx';
 const HOSTS = ['www.sexvid.xxx', 'sexvid.xxx'];
 const CATS = [['asian', 'Asian'], ['amateur', 'Amateur'], ['anal', 'Anal'],
@@ -25,7 +26,7 @@ function sectionPath(key, page) {
 const get = (path) => fetchPage(BASE, path, HOSTS, 'sexvid');
 function parseList(html) {
   const items = []; const seen = new Set();
-  const re = /<a href="https:\/\/www\.sexvid\.xxx\/([a-z0-9-]+)\.html" title="([^"]*)" class="thumb[^"]*"[^>]*>([\s\S]{0,3000}?)<\/a>/gi;
+  const re = /<a href=["'](?:https?:\/\/(?:www\.)?sexvid\.xxx)?\/([a-z0-9-]+)\.html["'] title="([^"]*)" class="thumb[^"]*"[^>]*>([\s\S]{0,3000}?)<\/a>/gi;
   let m;
   while ((m = re.exec(html))) {
     if (seen.has(m[1])) continue;
@@ -51,10 +52,11 @@ function parseDetail(html, detailPath) {
 function parseSources(html) {
   const headers = { Referer: `${BASE}/`, 'User-Agent': UA };
   const out = []; const seen = new Set();
-  const re = /https:\/\/www\.sexvid\.xxx\/get_file\/[^"']+?\/\d+(?:_(\d+)p)?\.mp4\/\?v-acctoken=[^"']+/g;
+  // v-acctoken tidak harus parameter pertama query.
+  const re = /https:\/\/www\.sexvid\.xxx\/get_file\/[^"'\s]+?\/\d+(?:_(\d+)p)?\.mp4\/?\?[^"'\s]*?\bv-acctoken=[^"'\s&]+(?:&[^"'\s]*)?/g;
   let m;
   while ((m = re.exec(html))) {
-    const url = m[0].replace(/&amp;/g, '&');
+    const url = unescapeUrl(m[0]);
     if (seen.has(url)) continue;
     seen.add(url);
     const q = Number(m[1]) || 480;

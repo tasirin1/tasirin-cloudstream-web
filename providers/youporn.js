@@ -3,7 +3,7 @@
 module.exports = require('./mindgeek').make({
   id: 'youporn', name: '🔞 YouPorn 18+', label: 'YouPorn',
   base: 'https://www.youporn.com', hosts: ['www.youporn.com', 'youporn.com'],
-  linkRe: /href="\/watch\/(\d+)\//,
+  linkRe: /href=["'](?:https?:\/\/[^/'"]+)?\/watch\/(\d+)\//,
   trending: (p) => `/most_viewed/?page=${p}`,
   search: (q, p) => `/search/?query=${encodeURIComponent(q)}&page=${p}`,
   detail: (id) => `/watch/${id}/`,

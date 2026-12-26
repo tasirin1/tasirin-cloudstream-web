@@ -4,7 +4,7 @@
 // menunjuk endpoint /media/hls/?s=... yang membalas JSON daftar kualitas
 // HLS (terverifikasi 2026-12-26: katalog + JSON + Range HLS 206).
 const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
-const { boundBlock } = require('./adult-common');
+const { boundBlock, mediaEndpointOf, unescapeUrl } = require('./adult-common');
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
   'anal', 'lesbian', 'latina', 'japanese', 'korean', 'indian', 'thai',
   'threesome', 'pov', 'creampie', 'blowjob', 'hardcore', 'ebony',
@@ -24,7 +24,10 @@ function make(cfg) {
   }
   function parseList(html) {
     const items = []; const seen = new Set();
-    for (const block of String(html || '').split('data-testid="video-box"').slice(1)) {
+    for (const rawBlock of String(html || '').split('data-testid="video-box"').slice(1)) {
+      // Judul/durasi/poster hanya dari blok item ini yang dibatasi,
+      // bukan sisa halaman sesudah item terakhir.
+      const block = boundBlock(rawBlock);
       const id = (cfg.linkRe.exec(block) || [])[1];
       if (!id || seen.has(id)) continue;
       const title = decodeEntities(
@@ -32,7 +35,7 @@ function make(cfg) {
         (/title="([^"]*)"/i.exec(block) || [])[1] ||
         (/alt="([^"]*)"/i.exec(block) || [])[1] || '');
       if (!title) continue;
-      const poster = posterFromBlock(boundBlock(block));
+      const poster = posterFromBlock(block);
       const dur = (/<var[^>]*>([^<]+)<\/var>/i.exec(block) || [])[1] ||
         (/class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(block) || [])[1] || '';
       seen.add(id);
@@ -72,18 +75,7 @@ function make(cfg) {
   }
   // URL endpoint media dari mediaDefinitions (hls didahulukan).
   function mediaEndpoint(html) {
-    const re = /"format":"(hls|mp4)"[^}]*?"videoUrl":"([^"]+)"|"videoUrl":"([^"]+)"[^}]*?"format":"(hls|mp4)"/g;
-    let m; let fallback = '';
-    while ((m = re.exec(html))) {
-      const fmt = m[1] || m[4];
-      let url = (m[2] || m[3]).replace(/\\\//g, '/').replace(/&amp;/g, '&');
-      if (url.startsWith('/')) url = cfg.base + url;
-      if (!/^https:\/\//.test(url)) continue;
-      if (/\.m3u8/.test(url)) return { direct: url };
-      if (fmt === 'hls') return { endpoint: url };
-      if (!fallback) fallback = url;
-    }
-    return fallback ? { endpoint: fallback } : {};
+    return mediaEndpointOf(html, cfg.base);
   }
   function parseMediaJson(text) {
     const headers = { Referer: `${cfg.base}/`, 'User-Agent': UA };
@@ -91,7 +83,7 @@ function make(cfg) {
     let rows = [];
     try { rows = JSON.parse(text); } catch { rows = []; }
     for (const row of Array.isArray(rows) ? rows : []) {
-      const url = String((row && row.videoUrl) || '').replace(/\\\//g, '/');
+      const url = unescapeUrl((row && row.videoUrl) || '');
       if (!/^https:\/\//.test(url) || seen.has(url)) continue;
       seen.add(url);
       const q = Number(row && row.quality) || 480;
@@ -125,9 +117,10 @@ function make(cfg) {
     detail: async (dp) => parseDetail(await get(detailUrl(dp)), dp),
     loadLinks: async (id, dp) => {
       const html = await get(detailUrl(dp || id));
-      const { direct, endpoint } = mediaEndpoint(html);
+      const { direct, endpoint, quality, ext } = mediaEndpoint(html);
       if (direct) {
-        return { sources: [{ label: `${cfg.label} HLS 🔞`, quality: 720,
+        return { sources: [{ label: `${cfg.label} ${ext === 'mp4' ? 'MP4' : 'HLS'} 🔞`,
+          quality: quality || 720,
           codec: '', url: direct, via: cfg.id,
           headers: { Referer: `${cfg.base}/`, 'User-Agent': UA } }],
         captions: [] };
