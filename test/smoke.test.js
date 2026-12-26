@@ -599,6 +599,15 @@ test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () 
   assert.match(app, /if \(p\.adult && !adultMode\) continue;/);
   assert.match(app, /allProviders = data\.providers;/);
   assert.match(app, /adultMode = !adultMode;[\s\S]{0,500}renderProviderOptions\(\);/);
+  // Tombol 18+ hanya tulisan kecil samar di pojok kanan bawah sidebar,
+  // bukan tombol Mode 18+ mencolok di daftar menu.
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  const css = fs.readFileSync('public/style.css', 'utf8');
+  assert.match(html, /id="leave-room"[\s\S]*id="toggle-adult"[^>]*>18\+<\/button>/);
+  assert.doesNotMatch(html, /Mode 18\+: (?:Mati|Nyala)/);
+  assert.match(css, /#toggle-adult\{position:absolute;right:\.7rem;bottom:\.7rem;[^}]*font-size:\.68rem;[^}]*opacity:\.38\}/);
+  assert.match(app, /btn\.textContent = '18\+';/);
+  assert.match(app, /confirm\('Mode 18\+ berisi film dewasa\. Kamu sudah 18 tahun ke atas\?'\)/);
   // Kategori terakhir per sumber+mode disimpan + dipilih lagi, bukan
   // selalu kategori pertama; kategori tak dikenal jatuh ke pertama.
   assert.match(app, /function saveBrowseCategory\(\)/);

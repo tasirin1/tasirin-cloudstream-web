@@ -969,6 +969,14 @@ function renderProviderOptions() {
   sel.value = activeProviderId;
 }
 
+function renderAdultToggle() {
+  const btn = $('toggle-adult');
+  if (!btn) return;
+  btn.textContent = '18+';
+  btn.classList.toggle('is-on', adultMode);
+  btn.setAttribute('aria-pressed', adultMode ? 'true' : 'false');
+}
+
 async function loadProviders() {
   try {
     const data = await apiFetch('/api/providers').then((r) => r.json());
@@ -992,7 +1000,7 @@ async function loadProviders() {
         }
         adultMode = true;
         localStore.set('adult-mode', '1');
-        $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
+        renderAdultToggle();
       }
       activeProviderId = chosen;
       renderProviderOptions();
@@ -1008,7 +1016,7 @@ async function loadProviders() {
 // Mode 18+ hanya tersimpan sesudah konfirmasi umur; refresh
 // memulihkannya (gerbang server adult=1 tetap berlaku).
 let adultMode = localStore.get('adult-mode') === '1';
-if (adultMode) $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
+renderAdultToggle();
 // Provider dewasa layout thumbnail lebar 1 kolom + klik langsung
 // putar (sama seperti XVideos).
 const THUMB_PROVIDERS = new Set(['xvideos', 'xnxx', 'pornhub', 'redtube',
@@ -1751,7 +1759,7 @@ $('toggle-adult').addEventListener('click', () => {
   if (!adultMode && !confirm('Mode 18+ berisi film dewasa. Kamu sudah 18 tahun ke atas?')) return;
   adultMode = !adultMode;
   localStore.set('adult-mode', adultMode ? '1' : '0');
-  $('toggle-adult').textContent = adultMode ? '🔞 Mode 18+: Nyala' : '🔞 Mode 18+: Mati';
+  renderAdultToggle();
   if (!adultMode && window.__adultProviderIds &&
       window.__adultProviderIds.has(activeProviderId)) {
     activeProviderId = 'moviebox';

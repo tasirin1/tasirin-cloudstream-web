@@ -537,3 +537,9 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 #player-quality-list button{background:transparent;border:0;color:#e8ecf4;text-align:left;border-radius:8px;padding:.55rem .6rem;font-size:.86rem;min-height:0}
 #player-quality-list button:hover,#player-quality-list button:focus-visible{background:rgba(255,255,255,.12)}
 #player-quality-list button.active{background:#2f6b4a;color:#fff;font-weight:700}
+
+/* Tombol 18+ samar di pojok kanan bawah sidebar: hanya tulisan
+   kecil, tidak mencolok; aktif sedikit lebih terlihat. */
+#toggle-adult{position:absolute;right:.7rem;bottom:.7rem;min-height:0;height:auto;padding:.12rem .3rem;background:transparent;border:0;color:#8b93a7;font-size:.68rem;line-height:1;font-weight:600;opacity:.38}
+#toggle-adult:hover,#toggle-adult:focus-visible{opacity:.8;filter:none}
+#toggle-adult.is-on{opacity:.78;color:#f0a3a3}
