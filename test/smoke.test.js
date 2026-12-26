@@ -233,7 +233,7 @@ test('sumber manual dan cooldown 429 terkunci', () => {
 test('registry provider: MovieBox terdaftar dengan antarmuka CloudStream', () => {
   const providers = require('../providers');
   assert.deepEqual(providers.list().map((p) => p.id),
-    ['moviebox', 'xvideos', 'xnxx', 'pornhub', 'redtube', 'youporn',
+    ['moviebox', 'moviebox-web', 'xvideos', 'xnxx', 'pornhub', 'redtube', 'youporn',
       'tube8', 'porntrex', 'sexvid']);
   const provider = providers.get('moviebox');
   for (const fn of ['sections', 'home', 'search', 'detail', 'loadLinks']) {

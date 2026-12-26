@@ -645,6 +645,11 @@ window.MovieBoxClient = (() => {
     cancelSources, adultCatalog, adultSearch,
     setRoomToken: (token) => { roomToken = String(token || ''); },
     _test: { md5Hex, xClientToken, xTrSignature } };
-  if (window.Providers) window.Providers.register(provider);
+  if (window.Providers) {
+    window.Providers.register(provider);
+    // MovieBox Web memakai resolver sumber yang sama.
+    window.Providers.register({ ...provider, id: 'moviebox-web',
+      name: 'MovieBox Web' });
+  }
   return provider;
 })();

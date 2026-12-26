@@ -32,6 +32,7 @@ function register(provider) {
 }
 
 register(require('./moviebox'));
+register(require('./moviebox-web'));
 register(require('./xvideos'));
 register(require('./xnxx'));
 register(require('./pornhub'));
