@@ -1419,3 +1419,24 @@ test('audit v0.20.99 dash escape, suffix tenant, slug, player', () => {
   assert.match(app, /menu\.dataset\.openedAt/);
   assert.match(app, /controlsPointerHeld/);
 });
+
+test('poster moviebox varian kecil, cap 5MB, too-large tanpa negative-cache', () => {
+  const { posterVariantUrl } = require('../server');
+  const v = posterVariantUrl('https://pbcdnw.aoneroom.com/image/2026/cover.jpg');
+  assert.match(v, /x-oss-process=image%2Fresize%2Cw_500%2Fquality%2Cq_80/);
+  // Parameter lain dipertahankan, x-oss-process lama diganti.
+  const v2 = posterVariantUrl(
+    'https://img.hakunaymatata.com/a.jpg?token=x&x-oss-process=image/resize,w_1200');
+  assert.match(v2, /token=x/);
+  assert.match(v2, /w_500/);
+  assert.doesNotMatch(v2, /w_1200/);
+  // Sudah kecil / host bukan MovieBox / URL rusak: tanpa varian.
+  assert.equal(posterVariantUrl(
+    'https://pbcdnw.aoneroom.com/a.jpg?x-oss-process=image/resize,w_300'), null);
+  assert.equal(posterVariantUrl('https://thumb-cdn77.xvideos-cdn.com/a.jpg'), null);
+  assert.equal(posterVariantUrl('bukan url'), null);
+  const server = require('fs').readFileSync('server.js', 'utf8');
+  assert.match(server, /POSTER_MAX_BYTES = 5 \* 1024 \* 1024/);
+  assert.match(server, /posterVariantUrl\(url\)/);
+  assert.match(server, /reason === 'too-large'\) \{\s*\n\s*posterFailUntil\.delete\(url\)/);
+});

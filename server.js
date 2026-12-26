@@ -370,6 +370,21 @@ function posterProviderOf(host) {
   return 'lainnya';
 }
 
+// Poster MovieBox dari CDN OSS (aoneroom/hakunaymatata) sering
+// >3 MB padahal grid cuma ~200px: minta varian resize 500px lewat
+// parameter x-oss-process. Host lain tidak diubah (parameter ukuran
+// tidak dikenal di sana). Null = tidak ada varian lebih kecil.
+function posterVariantUrl(url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (posterProviderOf(u.hostname) !== 'moviebox') return null;
+  const existing = u.searchParams.get('x-oss-process') || '';
+  const w = /resize[^/]*w_(\d+)/.exec(existing);
+  if (w && Number(w[1]) <= 500) return null;
+  u.searchParams.set('x-oss-process', 'image/resize,w_500/quality,q_80');
+  return u.toString();
+}
+
 function decodeDashAttr(value) {
   const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
     Tab: '\t', NewLine: '\n', sol: '/', colon: ':', period: '.',
@@ -1346,7 +1361,7 @@ function createAppServer(options = {}) {
   let posterCacheBytes = 0;
   let activePosters = 0;
   const activePostersByIp = new Map();
-  const POSTER_MAX_BYTES = 3 * 1024 * 1024;
+  const POSTER_MAX_BYTES = 5 * 1024 * 1024;
   const POSTER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
   // Deteksi thumbnail termuat/gagal tanpa banjir log per gambar:
   // hasil poster diagregasi per provider+host, diringkas tiap
@@ -1440,68 +1455,86 @@ function createAppServer(options = {}) {
     if (host === 'sexvid.xxx' || host.endsWith('.sexvid.xxx')) {
       headers.referer = 'https://www.sexvid.xxx/';
     }
-    // Upstream poster sesekali gagal sesaat: coba dua kali.
     const started = Date.now();
-    let upstream = null;
-    let failStatus = 0;
-    let failReason = 'fetch-error';
     let attempts = 0;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      attempts++;
-      try {
-        ({ res: upstream } = await fetchPublic(url, { headers }));
-        if (upstream.ok) break;
-        failStatus = upstream.status;
-        failReason = 'upstream-status';
+    // Satu kandidat URL: hasil {type,buf} atau {failed,reason,...}
+    // tanpa log; log poster-fail hanya untuk kegagalan akhir.
+    async function tryPoster(candidate) {
+      // Upstream poster sesekali gagal sesaat: coba dua kali.
+      let upstream = null;
+      let failStatus = 0;
+      let failReason = 'fetch-error';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        attempts++;
+        try {
+          ({ res: upstream } = await fetchPublic(candidate, { headers }));
+          if (upstream.ok) break;
+          failStatus = upstream.status;
+          failReason = 'upstream-status';
+          if (upstream.body) upstream.body.cancel().catch(() => {});
+          upstream = null;
+          if (failStatus < 500 && failStatus !== 429) break;
+        } catch { upstream = null; failReason = 'fetch-error'; }
+      }
+      const fail = (reason, status = failStatus) => ({
+        failed: true, upstreamStatus: status, reason,
+        durationMs: Date.now() - started,
+      });
+      if (!upstream) return fail(failReason);
+      const type = (upstream.headers.get('content-type') || '')
+        .split(';')[0].trim().toLowerCase();
+      const declared = Number(upstream.headers.get('content-length')) || 0;
+      if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(type) ||
+          declared > POSTER_MAX_BYTES || !upstream.body) {
         if (upstream.body) upstream.body.cancel().catch(() => {});
-        upstream = null;
-        if (failStatus < 500 && failStatus !== 429) break;
-      } catch { upstream = null; failReason = 'fetch-error'; }
+        return fail(!upstream.body ? 'no-body'
+          : declared > POSTER_MAX_BYTES ? 'too-large' : `bad-type:${type || '-'}`,
+          upstream.status);
+      }
+      // Baca streaming dengan cap + idle timeout: body raksasa/lambat
+      // diputus di tengah, tidak ditampung dulu baru ditolak.
+      const reader = upstream.body.getReader();
+      const chunks = [];
+      let total = 0;
+      try {
+        for (;;) {
+          if (Date.now() - started > 30000) {
+            await reader.cancel().catch(() => {});
+            return fail('read-timeout', upstream.status);
+          }
+          const { done, value } = await readChunkIdle(reader, 10000);
+          if (done) break;
+          total += value.length;
+          if (total > POSTER_MAX_BYTES) {
+            await reader.cancel().catch(() => {});
+            return fail('too-large', upstream.status);
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } catch { return fail('read-error', upstream.status); }
+      return { type, buf: Buffer.concat(chunks),
+        upstreamStatus: upstream.status,
+        durationMs: Date.now() - started };
     }
-    const fail = (reason, status = failStatus) => {
+    // Varian kecil dulu (poster MovieBox raksasa jadi ringan);
+    // varian ditolak CDN (404/bad-type/dll) -> URL asli. Varian
+    // too-large berarti parameter resize diabaikan CDN dan aslinya
+    // lebih besar lagi, jadi tidak dicoba.
+    const variant = posterVariantUrl(url);
+    let result = variant ? await tryPoster(variant) : null;
+    if (!result || (result.failed && result.reason !== 'too-large')) {
+      result = await tryPoster(url);
+    }
+    if (result.failed) {
       logEvent('poster-fail', {
-        provider: posterProviderOf(host), host, status, reason,
+        provider: posterProviderOf(host), host,
+        status: result.upstreamStatus, reason: result.reason,
         attempts, durationMs: Date.now() - started,
       });
-      return { failed: true, upstreamStatus: status, reason,
-        durationMs: Date.now() - started };
-    };
-    if (!upstream) return fail(failReason);
-    const type = (upstream.headers.get('content-type') || '')
-      .split(';')[0].trim().toLowerCase();
-    const declared = Number(upstream.headers.get('content-length')) || 0;
-    if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(type) ||
-        declared > POSTER_MAX_BYTES || !upstream.body) {
-      if (upstream.body) upstream.body.cancel().catch(() => {});
-      return fail(!upstream.body ? 'no-body'
-        : declared > POSTER_MAX_BYTES ? 'too-large' : `bad-type:${type || '-'}`,
-        upstream.status);
+      return result;
     }
-    // Baca streaming dengan cap + idle timeout: body raksasa/lambat
-    // diputus di tengah, tidak ditampung dulu baru ditolak.
-    const reader = upstream.body.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-      for (;;) {
-        if (Date.now() - started > 30000) {
-          await reader.cancel().catch(() => {});
-          return fail('read-timeout', upstream.status);
-        }
-        const { done, value } = await readChunkIdle(reader, 10000);
-        if (done) break;
-        total += value.length;
-        if (total > POSTER_MAX_BYTES) {
-          await reader.cancel().catch(() => {});
-          return fail('too-large', upstream.status);
-        }
-        chunks.push(Buffer.from(value));
-      }
-    } catch { return fail('read-error', upstream.status); }
-    const buf = Buffer.concat(chunks);
-    storePoster(url, type, buf);
-    return { type, buf, upstreamStatus: upstream.status,
-      durationMs: Date.now() - started };
+    storePoster(url, result.type, result.buf);
+    return result;
   }
   app.get('/api/poster', rateLimit('poster', 600), requireRoomToken,
     async (req, res) => {
@@ -1588,10 +1621,18 @@ function createAppServer(options = {}) {
           reason: (fetched && fetched.reason) || 'fetch-error',
           durationMs: Date.now() - started,
         });
-        while (posterFailUntil.size > 1000) {
-          posterFailUntil.delete(posterFailUntil.keys().next().value);
+        // too-large itu deterministik dan penolakannya murah
+        // (content-length dicek sebelum body dibaca): jangan
+        // di-negative-cache, banjir baris negative di log dan
+        // retry klien selalu kena tembok. Gagal lain tetap 30 dtk.
+        if (fetched && fetched.reason === 'too-large') {
+          posterFailUntil.delete(url);
+        } else {
+          while (posterFailUntil.size > 1000) {
+            posterFailUntil.delete(posterFailUntil.keys().next().value);
+          }
+          posterFailUntil.set(url, Date.now() + 30000);
         }
-        posterFailUntil.set(url, Date.now() + 30000);
         return res.status(502).json({ error: 'poster gagal' });
       }
       notePoster(host, fresh ? 'ok' : 'stale', {
@@ -2743,6 +2784,6 @@ if (require.main === module) {
 module.exports = {
   createAppServer, parseRepos, normalizePlugin, fetchCatalog, cleanRoomCode,
   sourceKind, directEligible, isPrivateHost, guardedLookup, clientIpFromXff,
-  posterProviderOf, createConcurrencyGate, rewriteDashManifest,
+  posterProviderOf, posterVariantUrl, createConcurrencyGate, rewriteDashManifest,
   sniffManifestKind, createStreamRegistry, registrableDomain,
 };
