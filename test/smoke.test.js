@@ -183,7 +183,7 @@ test('moviebox: client token dan pemetaan item', () => {
   assert.match(mb._test.xClientToken(1700000000000), /^1700000000000,\w{32}$/);
   assert.match(mb._test.xTrSignature('GET','application/json','application/json','https://api6.aoneroom.com/x?a=1',null,1700000000000), /^1700000000000\|2\|[A-Za-z0-9+/=]+$/);
   assert.equal(mb._test.toItem({ subjectId: '1', title: 'Film India', countryName: 'India' }), null);
-  assert.equal(mb.SECTIONS.length, 20);
+  assert.equal(mb.SECTIONS.length, 30);
 });
 
 test('id yang dirujuk app.js ada di index.html', () => {
