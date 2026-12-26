@@ -632,6 +632,9 @@ function createAppServer(options = {}) {
     const provider = req.params.provider
       ? providers.get(req.params.provider) : providers.defaultProvider();
     if (!provider) throw new Error('provider tidak dikenal');
+    if (provider.adult && req.query.adult !== '1') {
+      throw new Error('provider 18+ hanya di Mode 18+');
+    }
     return provider;
   };
   app.get('/api/providers', rateLimit('providers', 120), requireRoomToken, (req, res) => {
@@ -804,6 +807,7 @@ function createAppServer(options = {}) {
     'hakunaymatata.com', 'aoneroom.com', 'inmoviebox.com',
     'pixeldrain.com', 'r2.cloudflarestorage.com',
     'googlevideo.com', 'blogger.googleusercontent.com',
+    'xvideos-cdn.com', 'xvideos.com',
     ...(process.env.CUSTOM_PROVIDER_URL
       ? [hostOf(process.env.CUSTOM_PROVIDER_URL)] : []),
     ...String(process.env.PROXY_ALLOWED_HOSTS || '').split(',')

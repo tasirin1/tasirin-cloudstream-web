@@ -232,7 +232,7 @@ test('sumber manual dan cooldown 429 terkunci', () => {
 
 test('registry provider: MovieBox terdaftar dengan antarmuka CloudStream', () => {
   const providers = require('../providers');
-  assert.deepEqual(providers.list().map((p) => p.id), ['moviebox']);
+  assert.deepEqual(providers.list().map((p) => p.id), ['moviebox', 'xvideos']);
   const provider = providers.get('moviebox');
   for (const fn of ['sections', 'home', 'search', 'detail', 'loadLinks']) {
     assert.equal(typeof provider[fn], 'function', fn);
@@ -454,4 +454,34 @@ test('mode 18+: tombol sidebar + saringan dewasa hanya lepas saat adult', () => 
   assert.match(fs.readFileSync('public/app.js', 'utf8'), /ADULT_SECTIONS/);
   assert.match(fs.readFileSync('moviebox.js', 'utf8'), /!adult && item\.isPornographic/);
   assert.match(fs.readFileSync('moviebox.js', 'utf8'), /'X-Family-Mode': adult \? '0' : '1'/);
+});
+
+test('provider xvideos: 18+, parser katalog/detail/sumber', () => {
+  const providers = require('../providers');
+  const xv = providers.get('xvideos');
+  assert.equal(xv.adult, true);
+  assert.equal(providers.list().find((p) => p.id === 'xvideos').adult, true);
+  assert.equal(providers.list().find((p) => p.id === 'moviebox').adult, false);
+  const html = '<div class="thumb-block"><a href="/video.abc123/9/0/judul_video">'
+    + '<img data-src="https://thumb-cdn77.xvideos-cdn.com/x/8/xv_1_t.jpg"></a>'
+    + '<p class="title"><a href="/video.abc123/9/0/judul_video" '
+    + 'title="Judul &amp; Video">Judul</a></p>'
+    + '<span class="duration">6 min</span></div>';
+  const items = xv._parseList(html);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].adult, true);
+  assert.equal(items[0].detailPath, 'abc123~judul_video');
+  const page = "html5player.setVideoTitle('Judul')"
+    + "html5player.setVideoHLS('https://hls-cdn77.xvideos-cdn.com/a/hls.m3u8')"
+    + "html5player.setVideoUrlHigh('https://mp4-cdn77.xvideos-cdn.com/a/mp4_sd.mp4?secure=x')"
+    + "html5player.setVideoUrlLow('https://mp4-cdn77.xvideos-cdn.com/a/mp4_sd.mp4?secure=x')";
+  const detail = xv._parseDetail(page, 'abc123~judul_video');
+  assert.equal(detail.adult, true);
+  assert.equal(detail.episodes.length, 1);
+  const sources = xv._parseSources(page);
+  assert.equal(sources.length, 2); // HLS + MP4, low duplikat dibuang
+  assert.match(sources[0].url, /\.m3u8$/);
+  const server = require('fs').readFileSync('server.js', 'utf8');
+  assert.ok(server.includes('provider.adult'), 'gerbang 18+ hilang');
+  assert.ok(server.includes('xvideos-cdn.com'), 'allowlist CDN hilang');
 });

@@ -35,7 +35,7 @@ Meniru CloudStream: tiap sumber adalah **provider** dengan antarmuka sama
 `/api/providers` dan `/api/provider/<id>/...`; `/api/movie/*` tetap alias
 provider bawaan. Menambah sumber baru = buat `providers/<nama>.js` +
 provider klien bila sumbernya harus diambil dari browser pengguna, lalu
-daftarkan. Provider bawaan: MovieBox (`providers/moviebox.js` +
+daftarkan. Provider bawaan: MovieBox dan XVideos 🔞 18+ (`providers/xvideos.js`, hanya tampil di Mode 18+ dan rute servernya menolak tanpa `adult=1`). MovieBox (`providers/moviebox.js` +
 `public/moviebox-client.js`; subtitle `extCaptions` dibawa jalur klien
 browser, jalur fallback server tidak membawa subtitle).
 

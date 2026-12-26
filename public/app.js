@@ -809,11 +809,24 @@ async function loadProviders() {
       opt.textContent = p.name;
       sel.appendChild(opt);
     }
-    if (!data.providers.some((p) => p.id === activeProviderId)) {
-      activeProviderId = data.providers[0].id;
+    const adultIds = new Set(data.providers.filter((p) => p.adult)
+      .map((p) => p.id));
+    window.__adultProviderIds = adultIds;
+    if (!data.providers.some((p) => p.id === activeProviderId) ||
+        (!adultMode && adultIds.has(activeProviderId))) {
+      activeProviderId = data.providers.find((p) => !p.adult).id;
+      localStore.set('provider', activeProviderId);
     }
     sel.value = activeProviderId;
     sel.addEventListener('change', () => {
+      if (adultIds.has(sel.value) && !adultMode) {
+        if (!confirm('Sumber ini khusus 18+. Kamu sudah 18 tahun ke atas?')) {
+          sel.value = activeProviderId;
+          return;
+        }
+        adultMode = true;
+        $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
+      }
       activeProviderId = sel.value;
       localStore.set('provider', activeProviderId);
       // Batalkan respons provider lama yang masih terbang.
@@ -832,6 +845,11 @@ const ADULT_SECTIONS = [
   ['anime hentai', '🔞 Anime Hentai'],
 ];
 function renderAdultSections() {
+  if (window.__adultProviderIds &&
+      window.__adultProviderIds.has(activeProviderId)) {
+    loadAdultProviderSections();
+    return;
+  }
   sectionsSeq++; // respons loadSections lama tidak menimpa chip 18+
   const box = $('sections');
   box.innerHTML = '';
@@ -856,6 +874,40 @@ function renderAdultSections() {
     name: ADULT_SECTIONS[0][1], page: 1, providerId: activeProviderId,
     adult: true };
   loadBrowse(false);
+}
+
+async function loadAdultProviderSections() {
+  const providerId = activeProviderId;
+  const seq = ++sectionsSeq;
+  try {
+    const data = await apiFetch(`${providerApi(providerId)}/sections?adult=1`)
+      .then((r) => r.json());
+    if (seq !== sectionsSeq || providerId !== activeProviderId || !adultMode) return;
+    if (data.error) throw new Error(data.error);
+    const box = $('sections');
+    box.innerHTML = '';
+    data.sections.forEach((section, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = section.name;
+      if (index === 0) btn.classList.add('active');
+      btn.addEventListener('click', () => {
+        box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        browseMode = { kind: 'section', key: section.key, name: section.name,
+          page: 1, providerId, adult: true };
+        loadBrowse(false);
+      });
+      box.appendChild(btn);
+    });
+    browseMode = { kind: 'section', key: data.sections[0].key,
+      name: data.sections[0].name, page: 1, providerId, adult: true };
+    loadBrowse(false);
+  } catch (err) {
+    if (seq === sectionsSeq) {
+      $('browse-error').textContent = `Menu 18+ gagal dimuat: ${err.message}`;
+    }
+  }
 }
 
 async function loadSections() {
@@ -938,7 +990,7 @@ async function loadBrowse(append, manual = false) {
   const api = providerApi(browseMode.providerId || activeProviderId);
   const url = browseMode.kind === 'search'
     ? `${api}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}${browseMode.adult ? '&adult=1' : ''}`
-    : `${api}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
+    : `${api}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}${browseMode.adult ? '&adult=1' : ''}`;
   try {
     // Katalog 18+ diambil dari browser: IP server ditolak region
     // MovieBox buat konten dewasa, IP pengguna diterima.
@@ -969,7 +1021,7 @@ async function loadBrowse(append, manual = false) {
     if (!append) clearObserved($('movie-grid'));
     if (!(Array.isArray(data.items) && data.items.length) && !append) {
       $('movie-grid').innerHTML = browseMode.adult &&
-          (browseMode.providerId || activeProviderId) !== 'moviebox'
+          !['moviebox', 'xvideos'].includes(browseMode.providerId || activeProviderId)
         ? '<p class="muted">Mode 18+ provider ini tidak menyediakan ' +
           'katalog dewasa. Ganti sumber ke MovieBox di sidebar.</p>'
         : '<p class="muted">Nggak ada film di sini.</p>';
@@ -992,7 +1044,7 @@ async function loadBrowse(append, manual = false) {
     if (append) browseHasMore = false; // auto berhenti, tombol buat coba lagi
     if (!append) clearObserved($('movie-grid'));
     $('browse-error').textContent = browseMode.adult &&
-        (browseMode.providerId || activeProviderId) !== 'moviebox'
+        !['moviebox', 'xvideos'].includes(browseMode.providerId || activeProviderId)
       ? `Mode 18+ provider ${browseMode.providerId || activeProviderId} ` +
         `tidak menyediakan katalog dewasa (${err.message}). ` +
         'Ganti sumber ke MovieBox di sidebar buat Mode 18+.'
@@ -1022,7 +1074,8 @@ function movieCard(item, adult = false) {
   const title = document.createElement('h3');
   title.textContent = item.title;
   const sub = document.createElement('p');
-  sub.textContent = [item.year, item.type === 'series' ? 'Series' : 'Film',
+  sub.textContent = [(item.adult || adult) ? '🔞 18+' : '', item.year,
+    item.type === 'series' ? 'Series' : 'Film',
     item.rating ? `★ ${item.rating}` : ''].filter(Boolean).join(' · ');
   meta.append(title, sub);
   card.append(img, meta);
@@ -1050,7 +1103,7 @@ async function openDetail(item) {
   let detail;
   try {
     detail = await apiFetch(
-      `${providerApi(providerId)}/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
+      `${providerApi(providerId)}/detail?detailPath=${encodeURIComponent(item.detailPath)}${isAdult ? '&adult=1' : ''}`)
       .then((r) => r.json());
     if (seq !== detailSeq) return;
     if (detail.error) throw new Error(detail.error);
@@ -1099,7 +1152,7 @@ async function openDetail(item) {
         ? { sources: await client.sources(detail.id, detail.detailPath, se, ep),
             captions: client.lastCaptions || [] }
         : await apiFetch(`${providerApi(providerId)}/sources?id=${encodeURIComponent(detail.id)}` +
-            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${se}&ep=${ep}`)
+            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${se}&ep=${ep}${detail.adult ? '&adult=1' : ''}`)
             .then((r) => r.json());
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
@@ -1411,6 +1464,13 @@ $('toggle-adult').addEventListener('click', () => {
   if (!adultMode && !confirm('Mode 18+ berisi film dewasa. Kamu sudah 18 tahun ke atas?')) return;
   adultMode = !adultMode;
   $('toggle-adult').textContent = adultMode ? '🔞 Mode 18+: Nyala' : '🔞 Mode 18+: Mati';
+  if (!adultMode && window.__adultProviderIds &&
+      window.__adultProviderIds.has(activeProviderId)) {
+    activeProviderId = 'moviebox';
+    localStore.set('provider', activeProviderId);
+    const sel = $('provider-select');
+    if (sel) sel.value = activeProviderId;
+  }
   closeSidebar();
   showView('browse');
   window.scrollTo({ top: 0, behavior: 'smooth' });

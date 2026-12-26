@@ -32,6 +32,7 @@ function register(provider) {
 }
 
 register(require('./moviebox'));
+register(require('./xvideos'));
 const custom = require('./custom');
 if (custom) register(custom);
 
@@ -41,5 +42,6 @@ module.exports = {
   defaultProvider: () => registry.values().next().value,
   list: () => [...registry.values()].map((p) => ({
     id: p.id, name: p.name, lang: p.lang || '', types: p.types || [],
+    adult: Boolean(p.adult),
   })),
 };
