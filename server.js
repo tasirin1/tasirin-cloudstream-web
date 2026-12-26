@@ -271,10 +271,10 @@ function createAppServer(options = {}) {
       'Content-Security-Policy',
       [
         "default-src 'self'",
-        "script-src 'self' https://cdn.jsdelivr.net/npm/hls.js@1.5.17/ https://cdn.jsdelivr.net/npm/dashjs@4.7.4/",
+        "script-src 'self'",
         "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' https: data:",
-        "media-src 'self' https: http: blob:",
+        "img-src 'self' data:",
+        "media-src 'self' blob:",
         "connect-src 'self' ws: wss: https: http:",
         "frame-ancestors 'none'",
       ].join('; ')
@@ -392,7 +392,8 @@ function createAppServer(options = {}) {
     return token;
   }
   function requireRoomToken(req, res, next) {
-    const entry = roomTokens.get(String(req.headers['x-room-token'] || ''));
+    const entry = roomTokens.get(String(req.headers['x-room-token'] ||
+      (req.path === '/api/poster' ? req.query.t || '' : '')));
     if (!entry || entry.expires < Date.now()) {
       res.status(401).json({ error: 'gabung room dulu' });
       return;
@@ -688,6 +689,35 @@ function createAppServer(options = {}) {
       host === allowed || host.endsWith(`.${allowed}`));
   };
   const cdnCooldownUntil = new Map();
+  // Poster juga lewat proksi server (token room via query karena <img>
+  // tidak bisa mengirim header). Hanya gambar, maks 5 MB.
+  app.get('/api/poster', rateLimit('poster', 600), requireRoomToken,
+    async (req, res) => {
+      const url = String(req.query.u || '');
+      if (!isHttpUrl(url) || url.length > 2000 ||
+          isPrivateHost(hostOf(url))) {
+        return res.status(400).json({ error: 'poster tidak valid' });
+      }
+      try {
+        const { res: upstream } = await fetchPublic(url, {
+          headers: { 'user-agent': 'Mozilla/5.0', accept: 'image/*' },
+        });
+        const type = upstream.headers.get('content-type') || '';
+        if (!upstream.ok || !/^image\//i.test(type)) {
+          if (upstream.body) upstream.body.cancel().catch(() => {});
+          return res.status(502).json({ error: 'poster gagal' });
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        if (buf.length > 5 * 1024 * 1024) {
+          return res.status(502).json({ error: 'poster terlalu besar' });
+        }
+        res.set('content-type', type);
+        res.set('cache-control', 'private, max-age=86400');
+        return res.send(buf);
+      } catch {
+        return res.status(502).json({ error: 'poster gagal' });
+      }
+    });
   app.get(['/api/movie/sources', '/api/provider/:provider/sources'],
     rateLimit('sources', 60), requireRoomToken, movieRoute(async (req) => {
     const provider = providerOf(req);
@@ -1193,13 +1223,18 @@ function createAppServer(options = {}) {
         const state = room.state;
         const position = Number.isFinite(msg.position) ? Math.min(24 * 3600, Math.max(0, msg.position)) : currentPosition(state, now);
         if (msg.action === 'url') {
-          const mode = msg.meta && msg.meta.mode === 'langsung' ? 'langsung' : 'proksi';
-          // Mode langsung: URL bertanda tangan host tidak disiarkan;
-          // penonton me-resolve sumbernya sendiri dari meta.
-          if (mode === 'proksi' && (!isHttpUrl(msg.url) ||
-              String(msg.url).length > 2000 ||
-              isPrivateHost(hostOf(msg.url)))) return;
-          state.url = mode === 'langsung' ? '' : String(msg.url);
+          // Semua lewat proksi server: hanya path /api/stream/<id>
+          // yang diterima, URL luar/CDN langsung ditolak.
+          let proxyPath = '';
+          try {
+            const parsed = new URL(String(msg.url || ''),
+              'http://proxy.invalid');
+            if (/^\/api\/stream\/[A-Za-z0-9_-]+$/.test(parsed.pathname)) {
+              proxyPath = parsed.pathname;
+            }
+          } catch { /* ditolak di bawah */ }
+          if (!proxyPath) return;
+          state.url = proxyPath;
           state.title = cleanText(msg.title, 200);
           state.meta = msg.meta && typeof msg.meta === 'object' ? {
             id: cleanText(msg.meta.id, 40),
@@ -1214,7 +1249,7 @@ function createAppServer(options = {}) {
               !isPrivateHost(hostOf(msg.meta.captionUrl))
               ? String(msg.meta.captionUrl).slice(0, 2000) : '',
             captionLang: cleanText(msg.meta.captionLang, 40),
-            mode: msg.meta.mode === 'langsung' ? 'langsung' : 'proksi',
+            mode: 'proksi',
           } : null;
           room.hostId = joined.id;
           state.position = 0;

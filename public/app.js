@@ -23,6 +23,15 @@ function isPrivateUrl(value) {
   } catch { return true; }
 }
 const providerApi = () => `/api/provider/${activeProviderId}`;
+// Semua poster lewat proksi server juga, bukan langsung ke CDN gambar.
+function posterSrc(url) {
+  if (!url || isPrivateUrl(url)) return '';
+  try {
+    const parsed = new URL(url, location.origin);
+    if (parsed.origin === location.origin) return parsed.pathname;
+  } catch { return ''; }
+  return `/api/poster?u=${encodeURIComponent(url)}&t=${encodeURIComponent(roomToken)}`;
+}
 const safeStorage = {
   get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* abaikan */ } },
@@ -330,10 +339,20 @@ function stopEngines() {
   if (dash) { dash.reset(); dash = null; }
 }
 function loadVideo(url, extHint = '') {
-  if (isPrivateUrl(url)) {
-    $('now-playing').textContent = 'URL ditolak: alamat lokal/privat.';
+  // Semua putar lewat proksi server: URL luar ditolak di sini juga.
+  let proxyPath = '';
+  try {
+    const parsed = new URL(url, location.origin);
+    if (parsed.origin === location.origin &&
+        /^\/api\/stream\/[A-Za-z0-9_-]+/.test(parsed.pathname)) {
+      proxyPath = parsed.pathname;
+    }
+  } catch { /* ditolak di bawah */ }
+  if (!proxyPath) {
+    $('now-playing').textContent = 'URL ditolak: bukan proksi server.';
     return;
   }
+  url = proxyPath;
   $('player-box').classList.remove('hidden');
   if (url === currentUrl) return;
   currentUrl = url;
@@ -415,7 +434,7 @@ function stateKeyOf(state) {
 }
 async function applyState(state, action = '') {
   if (!state) return;
-  if (!state.url && !(state.meta && state.meta.mode === 'langsung')) {
+  if (!state.url) {
     // Host berhenti/gagal: penonton ikut berhenti, tidak drift.
     applySeq++;
     if (attemptCleanup) attemptCleanup();
@@ -461,26 +480,6 @@ async function applyState(state, action = '') {
   amHost = false;
   if (attemptCleanup) attemptCleanup();
   holdRemote(15000);
-  // Mode langsung: tiap penonton resolve sumbernya sendiri saat join
-  // (fresh, URL bertanda tangan/IP peminta tidak dibagi). Sumber
-  // browser dan directUrl server masuk mode ini; proksi server tidak.
-  if (state.meta && state.meta.detailPath && state.meta.mode === 'langsung' &&
-      activeProvider()) {
-    try {
-      const own = await activeProvider().sources(
-        state.meta.id, state.meta.detailPath, state.meta.se, state.meta.ep, true);
-      const match = own.find((x) => x.label === state.meta.label &&
-        x.quality === state.meta.quality && (x.directUrl || x.url)) ||
-        own.find((x) => x.directUrl || x.origin === 'browser');
-      if (match) state = { ...state, url: match.directUrl || match.url };
-    } catch { /* resolve sendiri gagal: tidak memakai URL host */ }
-    if (seq !== applySeq) return;
-    if (!state.url) {
-      failedStateKey = incomingKey;
-      $('now-playing').textContent = 'Sumber host gagal di-resolve di browser ini.';
-      return;
-    }
-  }
   playerErrorHandler = () => {
     if (seq !== applySeq) return;
     stopEngines();
@@ -665,7 +664,7 @@ function movieCard(item) {
   card.type = 'button';
   card.className = 'movie-card';
   const img = document.createElement('img');
-  img.src = isPrivateUrl(item.poster) ? '' : item.poster;
+  img.src = posterSrc(item.poster);
   img.alt = '';
   img.loading = 'lazy';
   const meta = document.createElement('div');
@@ -702,7 +701,7 @@ async function openDetail(item) {
   const head = document.createElement('div');
   head.className = 'detail-head';
   const img = document.createElement('img');
-  img.src = isPrivateUrl(detail.poster) ? '' : detail.poster;
+  img.src = posterSrc(detail.poster);
   img.alt = '';
   const info = document.createElement('div');
   const title = document.createElement('h2');

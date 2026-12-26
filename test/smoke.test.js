@@ -85,9 +85,9 @@ test('room: dua anggota sync chat + video', async (t) => {
   assert.equal(realChat.message.text, 'halo sayang');
 
   const syncSeen = waitFor(b, 'sync');
-  a.send(JSON.stringify({ type: 'sync', action: 'url', url: 'https://x.example/film.m3u8', title: 'Film' }));
+  a.send(JSON.stringify({ type: 'sync', action: 'url', url: 'https://x.example/api/stream/abc123', title: 'Film' }));
   const sync = await syncSeen;
-  assert.equal(sync.state.url, 'https://x.example/film.m3u8');
+  assert.equal(sync.state.url, '/api/stream/abc123');
   assert.equal(sync.state.playing, true);
   assert.equal(sync.state.by, 'Tasirin');
 
@@ -124,7 +124,7 @@ test('room: dua anggota sync chat + video', async (t) => {
   assert.ok(Number.isFinite(pong.serverTime));
 });
 
-test('mode langsung: hanya Pixeldrain/Filedon, Blogger proksi', () => {
+test('semua proksi: directEligible tidak lagi membuka jalur langsung', () => {
   assert.equal(sourceKind({ label: 'Pixeldrain [DL]', url: 'https://pixeldrain.com/api/file/x?download' }), 'pixeldrain');
   assert.equal(directEligible({ label: 'Pixeldrain [DL]', url: 'https://pixeldrain.com/api/file/x?download' }), true);
   assert.equal(directEligible({ label: 'Filedon [Filedon]', url: 'https://abc.r2.cloudflarestorage.com/f.mp4?X-Amz-Expires=3600' }), true);
@@ -135,7 +135,7 @@ test('mode langsung: hanya Pixeldrain/Filedon, Blogger proksi', () => {
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.ok(app.includes('playbackRate = drift > 0 ? 1.05 : 0.95'), 'koreksi rate halus hilang');
   assert.ok(app.includes("sendSync('anchor')"), 'heartbeat anchor hilang');
-  assert.ok(app.includes('ep, true)'), 'resolve fresh per penonton hilang');
+  assert.ok(!app.includes("mode === 'langsung'"), 'mode langsung masih ada');
   const server = fs.readFileSync('server.js', 'utf8');
   assert.ok(server.includes('selalu'), 'resolve segar server hilang');
 });
@@ -340,4 +340,21 @@ test('sumber: tidak ada pilihan langsung, semua proksi', () => {
   assert.match(app, /via: 'proksi', proxyPending: true/);
   const server = fs.readFileSync('server.js', 'utf8');
   assert.match(server, /directUrl: '',/);
+});
+
+test('semua proksi: poster, sync, dan pustaka pemutar lokal', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /\/api\/poster\?u=/);
+  assert.ok(!app.includes("mode === 'langsung'"), 'mode langsung legacy hilang');
+  assert.match(app, /URL ditolak: bukan proksi server/);
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /app\.get\('\/api\/poster'/);
+  assert.match(server, /mode: 'proksi',/);
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  assert.ok(html.includes('/vendor/hls.min.js'));
+  assert.ok(html.includes('/vendor/dash.all.min.js'));
+  assert.ok(!html.includes('cdn.jsdelivr.net'));
+  assert.ok(fs.statSync('public/vendor/hls.min.js').size > 100000);
+  assert.ok(fs.statSync('public/vendor/dash.all.min.js').size > 100000);
 });
