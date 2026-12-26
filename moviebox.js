@@ -305,6 +305,7 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
       'x-play-mode': '2',
       // Family Mode MovieBox: 1 = saring 18+ di server, 0 = mode dewasa.
       'X-Family-Mode': adult ? '0' : '1',
+      'X-Content-Mode': adult ? '0' : '1',
       'x-client-build': '1790144723381916466.632cf3fe507b339bc757f117f85b4c4a',
     };
     if (!bootstrap) {
@@ -538,7 +539,7 @@ async function mobileHome(sectionKey, page = 1) {
 async function mobileSearch(query, page = 1, adult = false) {
   const data = await dataOf('/wefeed-mobile-bff/subject-api/search/v2', {
     method: 'POST', adult,
-    body: { page, perPage: 20, keyword: query },
+    body: { page, perPage: adult ? 50 : 20, keyword: query },
   });
   return toItems(subjectsOf(data), { adult });
 }
@@ -557,11 +558,47 @@ function deepSubjects(node, out = [], depth = 0) {
 
 async function home(sectionKey, page = 1) {
   if (sectionKey === 'adult:9') {
-    // Tab Midnight 18+ MovieBox = tabId 9 di tab-operating.
+    // Tab Midnight 18+ MovieBox = tabId 9 di tab-operating. Isi tab
+    // cuma etalase modul; katalog penuhnya di operating-module/item-list
+    // per modul (tabCode), jadi gabungkan semuanya.
     const data = await dataOf(
-      `/wefeed-mobile-bff/tab-operating?page=${page}&pageSize=24&tabId=9`,
+      `/wefeed-mobile-bff/tab-operating?page=1&pageSize=24&tabId=9`,
       { adult: true });
-    return toItems(deepSubjects(data), { adult: true });
+    const raw = deepSubjects(data);
+    const codes = [];
+    const seenCode = new Set();
+    const walk = (node, depth = 0) => {
+      if (!node || depth > 8 || codes.length >= 10) return;
+      if (Array.isArray(node)) { node.forEach((x) => walk(x, depth + 1)); return; }
+      if (typeof node !== 'object') return;
+      const code = node.tabCode || node.code || node.opCode;
+      if (typeof code === 'string' && code && !seenCode.has(code)) {
+        seenCode.add(code); codes.push(code);
+      }
+      Object.values(node).forEach((x) => walk(x, depth + 1));
+    };
+    walk(data);
+    const lists = await Promise.all(codes.map((tabCode) =>
+      dataOf('/wefeed-mobile-bff/operating-module/item-list', {
+        method: 'POST', adult: true,
+        body: { tabId: 9, tabCode, page, perPage: 50 },
+      }).then((d) => deepSubjects(d)).catch(() => [])));
+    for (const list of lists) raw.push(...list);
+    // Pelengkap: pencarian kata kunci dewasa digabung.
+    if (page === 1) {
+      const extra = await Promise.all(
+        ['hentai', 'vivamax', 'ullu', 'erotic'].map((q) =>
+          mobileSearch(q, 1, true).catch(() => [])));
+      const items = toItems(raw, { adult: true });
+      const seen = new Set(items.map((x) => x.id));
+      for (const list of extra) {
+        for (const item of list) {
+          if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
+        }
+      }
+      return items;
+    }
+    return toItems(raw, { adult: true });
   }
   if (sectionKey && !SECTIONS.some(([key]) => key === sectionKey)) {
     throw new Error('section tidak dikenal');
