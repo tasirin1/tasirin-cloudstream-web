@@ -9,25 +9,44 @@ const BASE = 'https://www.xvideos.com';
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
+// [key, label, path dasar] — slug tag terverifikasi keluar item
+// 2026-12-26 (24-27 item per kategori dari xvideos.com/tags/<slug>).
 const SECTIONS = [
-  ['terbaru', '🔞 Terbaru 18+'],
-  ['indonesia', '🔞 Indonesia 18+'],
-  ['asian', '🔞 Asian 18+'],
-  ['amateur', '🔞 Amateur 18+'],
+  ['terbaru', '🔞 Terbaru 18+', null],
+  ['indonesia', '🔞 Indonesia 18+', '/lang/indonesia'],
+  ['asian', '🔞 Asian 18+', '/c/Asian_Woman-32'],
+  ['amateur', '🔞 Amateur 18+', '/c/Amateur-65'],
+  ['milf', '🔞 MILF 18+', '/tags/milf'],
+  ['teen', '🔞 Teen 18+', '/tags/teen'],
+  ['big-tits', '🔞 Big Tits 18+', '/tags/big-tits'],
+  ['anal', '🔞 Anal 18+', '/tags/anal'],
+  ['lesbian', '🔞 Lesbian 18+', '/tags/lesbian'],
+  ['latina', '🔞 Latina 18+', '/tags/latina'],
+  ['japanese', '🔞 Japanese 18+', '/tags/japanese'],
+  ['korean', '🔞 Korean 18+', '/tags/korean'],
+  ['indian', '🔞 Indian 18+', '/tags/indian'],
+  ['thai', '🔞 Thai 18+', '/tags/thai'],
+  ['chinese', '🔞 Chinese 18+', '/tags/chinese'],
+  ['threesome', '🔞 Threesome 18+', '/tags/threesome'],
+  ['pov', '🔞 POV 18+', '/tags/pov'],
+  ['creampie', '🔞 Creampie 18+', '/tags/creampie'],
+  ['blowjob', '🔞 Blowjob 18+', '/tags/blowjob'],
+  ['hardcore', '🔞 Hardcore 18+', '/tags/hardcore'],
+  ['ebony', '🔞 Ebony 18+', '/tags/ebony'],
+  ['mature', '🔞 Mature 18+', '/tags/mature'],
+  ['bbw', '🔞 BBW 18+', '/tags/bbw'],
+  ['fetish', '🔞 Fetish 18+', '/tags/fetish'],
+  ['massage', '🔞 Massage 18+', '/tags/massage'],
+  ['public', '🔞 Public 18+', '/tags/public'],
+  ['homemade', '🔞 Homemade 18+', '/tags/homemade'],
+  ['cosplay', '🔞 Cosplay 18+', '/tags/cosplay'],
 ];
 
 function sectionPath(key, page) {
   const p = Math.min(50, Math.max(1, parseInt(page, 10) || 1));
-  switch (key) {
-    case 'indonesia':
-      return p === 1 ? '/lang/indonesia' : `/lang/indonesia/${p - 1}`;
-    case 'asian':
-      return p === 1 ? '/c/Asian_Woman-32' : `/c/Asian_Woman-32/${p - 1}`;
-    case 'amateur':
-      return p === 1 ? '/c/Amateur-65' : `/c/Amateur-65/${p - 1}`;
-    default: // terbaru
-      return p === 1 ? '/' : `/new/${p - 1}`;
-  }
+  const found = SECTIONS.find(([k]) => k === key);
+  if (!found || !found[2]) return p === 1 ? '/' : `/new/${p - 1}`;
+  return p === 1 ? found[2] : `${found[2]}/${p - 1}`;
 }
 
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",

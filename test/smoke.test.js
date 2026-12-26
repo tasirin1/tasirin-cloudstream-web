@@ -532,3 +532,18 @@ test('xvideos klik thumbnail langsung putar, resolusi di player saja', () => {
   // Berhenti / film host baru membersihkan tombol lokal lama.
   assert.match(app, /clearPlayerSources\(\);\s*\$\('player-box'\)\.classList\.add\('hidden'\)/);
 });
+
+test('kategori xvideos banyak, semua 18+ dan path tag valid', async () => {
+  const xv = require('../providers').get('xvideos');
+  const sections = await xv.sections();
+  assert.ok(sections.length >= 28, `kategori cuma ${sections.length}`);
+  for (const s of sections) assert.match(s.name, /18\+/);
+  const keys = sections.map((s) => s.key);
+  for (const k of ['milf', 'teen', 'big-tits', 'anal', 'lesbian', 'latina',
+    'japanese', 'korean', 'indian', 'threesome', 'pov', 'creampie',
+    'blowjob', 'hardcore', 'ebony', 'mature', 'bbw', 'fetish',
+    'massage', 'public']) assert.ok(keys.includes(k), `kategori ${k} hilang`);
+  assert.equal(xv._sectionPath('milf', 1), '/tags/milf');
+  assert.equal(xv._sectionPath('milf', 2), '/tags/milf/1');
+  assert.equal(xv._sectionPath('ngawur', 1), '/');
+});
