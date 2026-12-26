@@ -952,17 +952,28 @@ function showView(name) {
 $('detail-back').addEventListener('click', () => showView('browse'));
 $('history-back').addEventListener('click', () => showView('browse'));
 
+// Sumber 18+ hanya tampil di pilihan saat Mode 18+ nyala; mode
+// normal pilihan sumber bersih dari provider dewasa.
+let allProviders = [];
+function renderProviderOptions() {
+  const sel = $('provider-select');
+  if (!sel) return;
+  sel.innerHTML = '';
+  for (const p of allProviders) {
+    if (p.adult && !adultMode) continue;
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.name;
+    sel.appendChild(opt);
+  }
+  sel.value = activeProviderId;
+}
+
 async function loadProviders() {
   try {
     const data = await apiFetch('/api/providers').then((r) => r.json());
     const sel = $('provider-select');
-    sel.innerHTML = '';
-    for (const p of data.providers) {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name;
-      sel.appendChild(opt);
-    }
+    allProviders = data.providers;
     const adultIds = new Set(data.providers.filter((p) => p.adult)
       .map((p) => p.id));
     window.__adultProviderIds = adultIds;
@@ -971,9 +982,10 @@ async function loadProviders() {
       activeProviderId = data.providers.find((p) => !p.adult).id;
       localStore.set('provider', activeProviderId);
     }
-    sel.value = activeProviderId;
+    renderProviderOptions();
     sel.addEventListener('change', () => {
-      if (adultIds.has(sel.value) && !adultMode) {
+      const chosen = sel.value;
+      if (adultIds.has(chosen) && !adultMode) {
         if (!confirm('Sumber ini khusus 18+. Kamu sudah 18 tahun ke atas?')) {
           sel.value = activeProviderId;
           return;
@@ -982,7 +994,8 @@ async function loadProviders() {
         localStore.set('adult-mode', '1');
         $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
       }
-      activeProviderId = sel.value;
+      activeProviderId = chosen;
+      renderProviderOptions();
       localStore.set('provider', activeProviderId);
       // Batalkan respons provider lama yang masih terbang.
       sectionsSeq++; browseSeq++; detailSeq++; sourcesSeq++;
@@ -1743,9 +1756,8 @@ $('toggle-adult').addEventListener('click', () => {
       window.__adultProviderIds.has(activeProviderId)) {
     activeProviderId = 'moviebox';
     localStore.set('provider', activeProviderId);
-    const sel = $('provider-select');
-    if (sel) sel.value = activeProviderId;
   }
+  renderProviderOptions();
   closeSidebar();
   showView('browse');
   window.scrollTo({ top: 0, behavior: 'smooth' });

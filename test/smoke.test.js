@@ -593,6 +593,12 @@ test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () 
   assert.match(app, /let adultMode = localStore\.get\('adult-mode'\) === '1'/);
   assert.match(app, /confirm\('Sumber ini khusus 18\+[\s\S]{0,300}localStore\.set\('adult-mode', '1'\)/);
   assert.match(app, /localStore\.set\('adult-mode', adultMode \? '1' : '0'\)/);
+  // Mode normal: sumber 18+ tidak muncul di pilihan sumber; hanya
+  // tampil saat Mode 18+ nyala (toggle membangun ulang pilihan).
+  assert.match(app, /function renderProviderOptions\(\)/);
+  assert.match(app, /if \(p\.adult && !adultMode\) continue;/);
+  assert.match(app, /allProviders = data\.providers;/);
+  assert.match(app, /adultMode = !adultMode;[\s\S]{0,500}renderProviderOptions\(\);/);
   // Kategori terakhir per sumber+mode disimpan + dipilih lagi, bukan
   // selalu kategori pertama; kategori tak dikenal jatuh ke pertama.
   assert.match(app, /function saveBrowseCategory\(\)/);
