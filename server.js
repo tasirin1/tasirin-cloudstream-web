@@ -317,7 +317,7 @@ function createAppServer(options = {}) {
         "default-src 'self'",
         "script-src 'self'",
         "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data:",
+        "img-src 'self' data: blob:",
         "media-src 'self' blob:",
         "connect-src 'self' ws: wss: https: http:",
         "frame-ancestors 'none'",

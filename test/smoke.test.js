@@ -445,4 +445,5 @@ test('audit maraton: poster cap, token header, domain player divalidasi', () => 
     'token poster masih di query');
   const mb = fs.readFileSync('moviebox.js', 'utf8');
   assert.match(mb, /assertPublicHttps/);
+  assert.match(server, /img-src 'self' data: blob:/);
 });
