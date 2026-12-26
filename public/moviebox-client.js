@@ -343,6 +343,7 @@ window.MovieBoxClient = (() => {
     }
   }
 
+  let roomToken = '';
   let sourcesQueue = Promise.resolve();
   function sources(id, detailPath, se = 0, ep = 0) {
     // Serial: state diag/caption/token bersama tidak saling menimpa.
@@ -395,7 +396,8 @@ window.MovieBoxClient = (() => {
         const data = await fetch(
           `/api/provider/moviebox/sources?id=${encodeURIComponent(id)}` +
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
-          , { signal: AbortSignal.timeout(30000) }).then((r) => r.json());
+          , { signal: AbortSignal.timeout(30000),
+              headers: { 'x-room-token': roomToken } }).then((r) => r.json());
         for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
         for (const c of data.captions || []) {
           if (c && c.url) captions.push({ lang: c.lang || '', url: c.url });
@@ -424,7 +426,7 @@ window.MovieBoxClient = (() => {
     // Laporkan sumber browser ke server supaya ikut tercatat di log.
     fetch('/api/movie/sources-log', {
       method: 'POST', headers: { 'Content-Type': 'application/json',
-        'x-room-token': window.__roomToken || '' },
+        'x-room-token': roomToken },
       body: JSON.stringify({ sources: out.map((x) => ({
         label: x.label, codec: x.codec, quality: x.quality, via: x.origin || 'browser',
         ext: String(x.url || '').toLowerCase().split('?')[0].split('.').pop(),
@@ -450,6 +452,7 @@ window.MovieBoxClient = (() => {
   }
 
   const provider = { id: 'moviebox', name: 'MovieBox', sources,
+    setRoomToken: (token) => { roomToken = String(token || ''); },
     _test: { md5Hex, xClientToken, xTrSignature } };
   if (window.Providers) window.Providers.register(provider);
   return provider;

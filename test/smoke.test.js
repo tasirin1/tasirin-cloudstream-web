@@ -231,3 +231,78 @@ test('registry provider: MovieBox terdaftar dengan antarmuka CloudStream', () =>
   assert.equal(providers.get('tidak-ada'), null);
   assert.throws(() => providers.register({ id: 'x', name: 'X' }), /tidak punya/);
 });
+
+test('keamanan: label direct tidak dipercaya, XFF entri terakhir, lookup privat ditolak', async () => {
+  const { isPrivateHost, guardedLookup, clientIpFromXff } = require('../server');
+  assert.equal(directEligible({ label: 'Pixeldrain', url: 'https://jahat.example/f.mp4' }), false);
+  assert.equal(directEligible({ label: 'Apa saja', url: 'https://pixeldrain.com/api/file/x' }), true);
+  assert.equal(isPrivateHost('[::1]'), true);
+  assert.equal(isPrivateHost('64:ff9b::a9fe:a9fe'), true);
+  assert.equal(clientIpFromXff('1.2.3.4, 5.6.7.8', '9.9.9.9'), '5.6.7.8');
+  assert.equal(clientIpFromXff('', '9.9.9.9'), '9.9.9.9');
+  await assert.rejects(
+    new Promise((resolve, reject) => guardedLookup('localhost', {}, (err) => err ? reject(err) : resolve())),
+    /tidak diizinkan/);
+});
+
+test('keamanan: sources wajib token, token dicabut saat keluar, URL LAN ditolak', async (t) => {
+  const { server, wss } = createAppServer({ repos: [] });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { wss.close(); server.close(); });
+  const port = server.address().port;
+  const noToken = await fetch(`http://127.0.0.1:${port}/api/movie/sources?id=1&detailPath=x`);
+  assert.equal(noToken.status, 401);
+  const providersRes = await fetch(`http://127.0.0.1:${port}/api/providers`);
+  assert.equal(providersRes.status, 200);
+
+  const a = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const b = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  t.after(() => { a.close(); b.close(); });
+  await Promise.all([
+    new Promise((r) => a.once('open', r)),
+    new Promise((r) => b.once('open', r)),
+  ]);
+  const aJoinedP = waitFor(a, 'joined');
+  a.send(JSON.stringify({ type: 'join', name: 'Host', room: 'AMAN1' }));
+  const aJoined = await aJoinedP;
+  assert.ok(aJoined.roomToken);
+  const bJoinedP = waitFor(b, 'joined');
+  b.send(JSON.stringify({ type: 'join', name: 'Tamu', room: 'AMAN1' }));
+  await bJoinedP;
+  // URL LAN dari host tidak disiarkan ke penonton.
+  let bSawSync = false;
+  b.on('message', (raw) => {
+    if (JSON.parse(raw.toString()).type === 'sync') bSawSync = true;
+  });
+  a.send(JSON.stringify({ type: 'sync', action: 'url',
+    url: 'http://192.168.1.1/admin', title: 'Jahat' }));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(bSawSync, false);
+  // Token bekerja selama WS hidup, dicabut sesudah keluar.
+  const logOk = await fetch(`http://127.0.0.1:${port}/api/movie/sources-log`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-room-token': aJoined.roomToken },
+    body: JSON.stringify({ sources: [] }),
+  });
+  assert.equal(logOk.status, 200);
+  a.close();
+  await new Promise((r) => setTimeout(r, 300));
+  const logAfter = await fetch(`http://127.0.0.1:${port}/api/movie/sources-log`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-room-token': aJoined.roomToken },
+    body: JSON.stringify({ sources: [] }),
+  });
+  assert.equal(logAfter.status, 401);
+});
+
+test('provider custom: http dimatikan, https privat ditolak', async () => {
+  const { execFileSync } = require('child_process');
+  const httpOut = execFileSync(process.execPath, ['-e',
+    "console.log(require('./providers/custom') === null ? 'null' : 'ada')"],
+    { env: { ...process.env, CUSTOM_PROVIDER_URL: 'http://api.example.com' }, encoding: 'utf8' });
+  assert.match(httpOut, /null/);
+  const privOut = execFileSync(process.execPath, ['-e',
+    "require('./providers/custom').sections().then(() => console.log('lolos')).catch((e) => console.log(e.message))"],
+    { env: { ...process.env, CUSTOM_PROVIDER_URL: 'https://127.0.0.1' }, encoding: 'utf8' });
+  assert.match(privOut, /tidak diizinkan/);
+});

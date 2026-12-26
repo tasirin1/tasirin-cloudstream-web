@@ -8,7 +8,11 @@ const activeProvider = () => (window.Providers
   && window.Providers.get(activeProviderId)) || null;
 function isPrivateUrl(value) {
   try {
-    const host = new URL(value).hostname.toLowerCase().replace(/\.+$/, '');
+    const parsed = new URL(value, location.origin);
+    if (!/^https?:$/.test(parsed.protocol)) return true;
+    if (parsed.origin === location.origin) return false;
+    const host = parsed.hostname.toLowerCase()
+      .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
     return host === 'localhost' || host.endsWith('.localhost') ||
       host.endsWith('.local') || host === '::1' || host === '::' ||
       host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
@@ -108,6 +112,11 @@ let roomToken = '';
 let resumeKey = '';
 let episodeContext = null;
 let autoNextTimer = null;
+function cancelAutoNext(clearContext = false) {
+  clearInterval(autoNextTimer);
+  autoNextTimer = null;
+  if (clearContext) episodeContext = null;
+}
 function saveHistory(item) {
   try {
     const list = JSON.parse(localStorage.getItem('history') || '[]')
@@ -144,7 +153,7 @@ player.addEventListener('ended', () => {
       $('now-playing').textContent = `Episode berikutnya (${next.name}) dalam ${left} detik…`;
       return;
     }
-    clearInterval(autoNextTimer);
+    cancelAutoNext();
     loadSources(next.se, next.ep, next.name, true);
   }, 1000);
 });
@@ -203,7 +212,8 @@ function joinRoom() {
       }
     } else if (msg.type === 'joined') {
       roomToken = msg.roomToken || '';
-      window.__roomToken = roomToken;
+      const client = window.Providers && window.Providers.get('moviebox');
+      if (client && client.setRoomToken) client.setRoomToken(roomToken);
       reconnects = 0;
       myId = msg.id || '';
       hostId = msg.hostId || '';
@@ -232,7 +242,7 @@ function joinRoom() {
       renderChat(msg.message);
     } else if (msg.type === 'sync') {
       if (msg.hostId) hostId = msg.hostId;
-      applyState(msg.state);
+      applyState(msg.state, msg.action);
     }
   });
   socket.addEventListener('close', () => {
@@ -321,6 +331,10 @@ function stopEngines() {
   if (dash) { dash.reset(); dash = null; }
 }
 function loadVideo(url, extHint = '') {
+  if (isPrivateUrl(url)) {
+    $('now-playing').textContent = 'URL ditolak: alamat lokal/privat.';
+    return;
+  }
   $('player-box').classList.remove('hidden');
   if (url === currentUrl) return;
   currentUrl = url;
@@ -390,7 +404,17 @@ function selectedCaption() {
 }
 
 let lastRemoteState = null;
-async function applyState(state) {
+let currentStateKey = '';
+let failedStateKey = '';
+function stateKeyOf(state) {
+  if (!state) return '';
+  const m = state.meta;
+  if (m && (m.id || m.detailPath)) {
+    return [m.id, m.detailPath, m.se, m.ep, m.label, m.quality, m.mode].join('|');
+  }
+  return state.url || state.title || '';
+}
+async function applyState(state, action = '') {
   if (!state) return;
   if (!state.url && !(state.meta && state.meta.mode === 'langsung')) {
     // Host berhenti/gagal: penonton ikut berhenti, tidak drift.
@@ -403,21 +427,26 @@ async function applyState(state) {
     player.load();
     currentUrl = '';
     currentTitle = '';
+    currentStateKey = '';
+    failedStateKey = '';
     lastRemoteState = null;
     document.body.classList.remove('playing');
     $('player-box').classList.add('hidden');
     return;
   }
-  if (state.title && state.title === lastRemoteState?.title &&
-      !currentUrl && applySeq > 0) {
+  const incomingKey = stateKeyOf(state);
+  // Anchor berulang untuk film yang gagal resolve tidak dicoba terus;
+  // sync url baru (host retry) tetap dimuat walau judulnya sama.
+  if (!currentUrl && failedStateKey && incomingKey === failedStateKey &&
+      action === 'anchor') {
     lastRemoteState = state;
     return;
   }
   const seq = ++applySeq;
   lastRemoteState = state;
   // Detak posisi film yang sama: luruskan saja, jangan ambil sumber ulang.
-  if (currentUrl && player.readyState >= 1 && state.title &&
-      currentTitle === state.title) {
+  if (currentUrl && player.readyState >= 1 && incomingKey &&
+      incomingKey === currentStateKey) {
     if (state.meta) {
       applyCaption(state.meta.captionUrl
         ? { lang: state.meta.captionLang || '', url: state.meta.captionUrl } : null);
@@ -448,6 +477,7 @@ async function applyState(state) {
     } catch { /* resolve sendiri gagal: tidak memakai URL host */ }
     if (seq !== applySeq) return;
     if (!state.url) {
+      failedStateKey = incomingKey;
       $('now-playing').textContent = 'Sumber host gagal di-resolve di browser ini.';
       return;
     }
@@ -459,6 +489,13 @@ async function applyState(state) {
     $('now-playing').textContent =
       'Sumber host gagal diputar di browser ini. Tunggu host ganti sumber.';
   };
+  if (isPrivateUrl(state.url)) {
+    failedStateKey = incomingKey;
+    $('now-playing').textContent = 'URL host ditolak: alamat lokal/privat.';
+    return;
+  }
+  failedStateKey = '';
+  currentStateKey = incomingKey;
   loadVideo(state.url, (state.meta && (state.meta.ext || state.meta.kind)) || '');
   if (state.meta && state.meta.captionUrl) {
     applyCaption({ lang: state.meta.captionLang || '', url: state.meta.captionUrl });
@@ -649,6 +686,7 @@ async function openDetail(item) {
   sourceBox.innerHTML = '<p class="muted">Pilih episode di bawah, sumber putarnya muncul di sini.</p>';
   body.appendChild(sourceBox);
   const loadSources = async (se, ep, label, autoPlay = false) => {
+    cancelAutoNext();
     episodeContext = { detail, se, ep, loadSources };
     const seq = ++sourcesSeq;
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
@@ -659,7 +697,8 @@ async function openDetail(item) {
         ? { sources: await client.sources(detail.id, detail.detailPath, se, ep),
             captions: client.lastCaptions || [] }
         : await fetch(`${providerApi()}/sources?id=${encodeURIComponent(detail.id)}` +
-            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${se}&ep=${ep}`)
+            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${se}&ep=${ep}`,
+            { headers: { 'x-room-token': roomToken } })
             .then((r) => r.json());
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
@@ -711,6 +750,14 @@ async function openDetail(item) {
       const list = document.createElement('div');
       list.className = 'sources';
       const attempt = async (index) => {
+        cancelAutoNext();
+        if (!amHost && hostId && hostId !== myId &&
+            (currentUrl || (lastRemoteState &&
+              (lastRemoteState.title || lastRemoteState.meta)))) {
+          $('now-playing').textContent =
+            'Kamu penonton: yang ganti film host ya. Minta host yang memilih sumber ini.';
+          return;
+        }
         const seq = ++applySeq;
         if (attemptCleanup) attemptCleanup();
         let source = data.sources[index];
@@ -749,6 +796,8 @@ async function openDetail(item) {
         applyCaption(selectedCaption());
         player.play().catch(() => {});
         currentTitle = `${detail.title} ${label} [${source.label}]`;
+        currentStateKey = [detail.id, detail.detailPath, se, ep,
+          source.label, source.quality, source.via].join('|');
         amHost = true;
         $('now-playing').textContent = `Diputar buat room: ${currentTitle}`;
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -873,6 +922,7 @@ $('subtitle-select').addEventListener('change', () => {
   }
 });
 $('stop-playing').addEventListener('click', () => {
+  cancelAutoNext(true);
   applySeq++;
   if (attemptCleanup) attemptCleanup();
   if (amHost) sendSync('stop');
@@ -880,6 +930,8 @@ $('stop-playing').addEventListener('click', () => {
   player.playbackRate = 1;
   currentUrl = '';
   currentTitle = '';
+  currentStateKey = '';
+  failedStateKey = '';
   amHost = false;
   stopEngines();
   applyCaption(null);

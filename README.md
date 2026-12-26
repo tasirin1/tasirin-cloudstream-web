@@ -57,6 +57,10 @@ Host CDN yang boleh diproksi server dibatasi daftar putih
 (`hakunaymatata.com`, `aoneroom.com`, `inmoviebox.com`, host
 `CUSTOM_PROVIDER_URL`); tambah lewat env `PROXY_ALLOWED_HOSTS`
 (pisah koma, akhiran domain) bila CDN sumber custom berbeda.
+`CUSTOM_PROVIDER_URL` wajib `https://` (redirect ke host privat ditolak,
+respons JSON maks 2 MB). **Jangan** isi `PROXY_ALLOWED_HOSTS=*` kecuali
+sadar risikonya: itu membuka proksi server ke semua host publik bagi
+siapa pun yang bisa gabung room.
 Sesudah env diisi dan redeploy, provider muncul di pemilih **Sumber**
 di aplikasi. `EXTENSION_REPOS` tetap hanya katalog plugin, bukan sumber putar.
 
@@ -74,6 +78,10 @@ npm test
 | --- | --- | --- |
 | `PORT` | Port server | `8080` |
 | `EXTENSION_REPOS` | Alamat `repo.json` ekstensi, pisahkan koma/baris baru | repo MovieBox Tasirin |
+| `CUSTOM_PROVIDER_URL` / `CUSTOM_PROVIDER_NAME` | API JSON provider custom (wajib https) / nama tampilannya | kosong |
+| `PROXY_ALLOWED_HOSTS` | Host CDN tambahan yang boleh diproksi (pisah koma); `*` = semua host publik, sangat tidak disarankan | kosong |
+| `WARP_PROXY` | Proxy WARP manual; kosong = diisi otomatis bila WARP di container terbukti jalan | otomatis |
+| `HEALTHZ_TOKEN` | Token header `x-healthz-token` untuk log penuh `/healthz` | kosong (log penuh mati) |
 
 Contoh menambah repository lain:
 
