@@ -773,10 +773,6 @@ function createAppServer(options = {}) {
         res.set('cache-control', 'private, max-age=86400');
         return res.send(cachedPoster.buf);
       }
-      if (cachedPoster) {
-        posterCacheBytes -= cachedPoster.buf.length;
-        posterCache.delete(url);
-      }
       if (!isHttpUrl(url) || url.length > 2000 ||
           isPrivateHost(hostOf(url))) {
         return res.status(400).json({ error: 'poster tidak valid' });
@@ -786,10 +782,26 @@ function createAppServer(options = {}) {
       }
       activePosters++;
       try {
-        const { res: upstream } = await fetchPublic(url, {
-          headers: { 'user-agent': 'Mozilla/5.0',
-            accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
-        });
+        // Upstream poster sesekali gagal sesaat: coba dua kali.
+        let upstream = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            ({ res: upstream } = await fetchPublic(url, {
+              headers: { 'user-agent': 'Mozilla/5.0',
+                accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
+            }));
+            if (upstream.ok) break;
+            if (upstream.body) upstream.body.cancel().catch(() => {});
+            upstream = null;
+          } catch { upstream = null; }
+        }
+        if (!upstream) {
+          if (cachedPoster) {
+            res.set('content-type', cachedPoster.type);
+            return res.send(cachedPoster.buf);
+          }
+          return res.status(502).json({ error: 'poster gagal' });
+        }
         const type = (upstream.headers.get('content-type') || '')
           .split(';')[0].trim().toLowerCase();
         const declared = Number(upstream.headers.get('content-length')) || 0;
@@ -815,6 +827,7 @@ function createAppServer(options = {}) {
           chunks.push(Buffer.from(value));
         }
         const buf = Buffer.concat(chunks);
+        if (cachedPoster) posterCacheBytes -= cachedPoster.buf.length;
         posterCache.set(url, { type, buf, at: Date.now() });
         posterCacheBytes += buf.length;
         while (posterCache.size > 300 ||
