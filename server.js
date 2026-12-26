@@ -593,7 +593,11 @@ function createAppServer(options = {}) {
   }
   async function cachedInner(key, ttlMs, fn, store = true, recordNewKey = null) {
     const value = await fn();
-    if (!store) return value;
+    // Hasil kosong tidak disimpan: katalog/sumber 0 (mis. varian
+    // halaman upstream sesaat) tidak boleh terkunci TTL + ETag 304.
+    const empty = value && ((Array.isArray(value.items) && !value.items.length) ||
+      (Array.isArray(value.sources) && !value.sources.length));
+    if (!store || empty) return value;
     if (recordNewKey) recordNewKey();
     if (movieCache.size >= 300) {
       for (const [oldKey, old] of movieCache) {
@@ -616,6 +620,7 @@ function createAppServer(options = {}) {
         ...(count === undefined ? {} : { count }),
         ...(data && data.title ? { title: cleanText(data.title, 80) } : {}),
       });
+      if (count === 0) res.set('cache-control', 'no-store');
       res.json(data);
     } catch (err) {
       logEvent('movie-error', {

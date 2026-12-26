@@ -42,6 +42,27 @@ function make(cfg) {
         detailPath: id });
       if (items.length >= 60) break;
     }
+    if (items.length) return items;
+    // Cadangan: varian markup tanpa data-testid video-box (mis.
+    // gerbang umur/region di IP datacenter) — pindai tautan video
+    // + judul/poster di sekitarnya.
+    const re = new RegExp(cfg.linkRe.source, 'g');
+    let m;
+    while ((m = re.exec(String(html || ''))) && items.length < 60) {
+      const id = m[1];
+      if (!id || seen.has(id)) continue;
+      const around = String(html).slice(m.index, m.index + 1200);
+      const title = decodeEntities(
+        (/aria-label="([^"]*)"/i.exec(around) || [])[1] ||
+        (/title="([^"]*)"/i.exec(around) || [])[1] ||
+        (/alt="([^"]*)"/i.exec(around) || [])[1] || '');
+      if (!title) continue;
+      const poster = ((/(?:data-src|src)="(https:\/\/[^"]+\.jpg[^"]*)"/i
+        .exec(around) || [])[1] || '').replace(/&amp;/g, '&');
+      seen.add(id);
+      items.push({ id, title, poster, year: '', type: 'movie',
+        rating: '', adult: true, provider: cfg.id, detailPath: id });
+    }
     return items;
   }
   function parseDetail(html, detailPath) {
@@ -90,7 +111,17 @@ function make(cfg) {
   return {
     id: cfg.id, name: cfg.name, lang: 'en', types: ['Movie'], adult: true,
     sections: async () => SECTIONS.map(([key, name]) => ({ key, name })),
-    home: async (section, page) => parseList(await get(sectionPath(section, page))),
+    home: async (section, page) => {
+      const items = parseList(await get(sectionPath(section, page)));
+      if (items.length || !cfg.fallbacks) return items;
+      for (const path of cfg.fallbacks(pageOf(page))) {
+        try {
+          const alt = parseList(await get(path));
+          if (alt.length) return alt;
+        } catch { /* coba jalur berikutnya */ }
+      }
+      return items;
+    },
     search: async (query, page) => parseList(await get(
       cfg.search(String(query || '').slice(0, 100), pageOf(page)))),
     detail: async (dp) => parseDetail(await get(detailUrl(dp)), dp),

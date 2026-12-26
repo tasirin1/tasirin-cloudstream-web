@@ -660,6 +660,12 @@ test('provider dewasa baru: redtube/youporn/tube8/porntrex/sexvid 18+', async ()
   assert.equal(items[0].detailPath, '123456789');
   assert.equal(items[0].adult, true);
   assert.match(items[0].poster, /rdtcdn/);
+  const alt = rt._parseList('<a href="/987654321" title="Judul Alt">'
+    + '<img src="https://ei.rdtcdn.com/y/2.jpg" alt="Judul Alt"></a>');
+  assert.equal(alt[0].detailPath, '987654321');
+  const serverSrc = require('fs').readFileSync('server.js', 'utf8');
+  assert.match(serverSrc, /Hasil kosong tidak disimpan/);
+  assert.match(serverSrc, /count === 0.*no-store/);
   const ep = rt._mediaEndpoint('"mediaDefinitions":[{"format":"hls",'
     + '"videoUrl":"\\/media\\/hls?s=abc"}]');
   assert.equal(ep.endpoint, 'https://www.redtube.com/media/hls?s=abc');
