@@ -2256,14 +2256,22 @@ function setControlsHidden(hidden) {
     el.tabIndex = hidden ? -1 : 0;
   });
 }
-function showControls() {
-  setControlsHidden(false);
+function scheduleControlsHide() {
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(() => {
     const menu = $('player-quality-menu');
-    if (menu && !menu.classList.contains('hidden')) return; // menu terbuka
-    if (!player.paused) setControlsHidden(true);
+    if (menu && !menu.classList.contains('hidden')) {
+      scheduleControlsHide(); // menu terbuka: coba lagi, jangan mati
+      return;
+    }
+    // Pause/ended: kontrol tetap tampil. Timer tidak perlu diulang:
+    // event play/playing menjadwalkan hide lagi saat jalan.
+    if (!player.paused && !player.ended) setControlsHidden(true);
   }, 3000);
+}
+function showControls() {
+  setControlsHidden(false);
+  scheduleControlsHide();
 }
 function refreshPlayerUi() {
   const playing = !player.paused && !player.ended;
@@ -2438,6 +2446,27 @@ for (const event of ['play', 'pause', 'ended', 'loadedmetadata',
   'durationchange', 'volumechange']) {
   player.addEventListener(event, refreshPlayerUi);
 }
+// Auto-hide: timer bisa habis saat masih pause/buffering sebelum
+// video jalan, jadi play/playing wajib menjadwalkan hide lagi
+// (kalau tidak, kontrol nyangkut tampil selama film diputar).
+// Pause/ended sebaliknya: batalkan timer, kontrol tetap tampil.
+for (const event of ['play', 'playing']) {
+  player.addEventListener(event, () => {
+    if (!$('player-wrap').classList.contains('controls-hidden')) {
+      scheduleControlsHide();
+    }
+  });
+}
+for (const event of ['pause', 'ended']) {
+  player.addEventListener(event, () => {
+    clearTimeout(controlsTimer);
+    setControlsHidden(false);
+  });
+}
+// Sentuh/klik tombol kontrol mana pun = aktivitas: tampilkan dan
+// mulai hitung 3 detik lagi. Video sendiri tidak di sini, tap-nya
+// ditangani handler click player (tap pertama hanya memunculkan).
+$('player-controls').addEventListener('pointerdown', showControls);
 player.addEventListener('timeupdate', refreshPlayerUi);
 for (const event of ['waiting', 'stalled', 'seeking']) {
   player.addEventListener(event, () =>

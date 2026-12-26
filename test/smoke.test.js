@@ -445,6 +445,16 @@ test('player ala YouTube full-bleed tanpa bezel', () => {
   assert.match(app, /--seek-pct/);
   assert.match(app, /--buffered-pct/);
   assert.match(css, /Player ala YouTube v2/);
+  // Auto-hide 3 detik saat playing: play/playing menjadwalkan hide
+  // lagi (timer bisa habis saat pause/buffering), pause/ended
+  // membatalkan timer dan kontrol tetap tampil, sentuh kontrol
+  // mengulang hitungan.
+  assert.match(app, /function scheduleControlsHide\(\)/);
+  assert.match(app, /if \(!player\.paused && !player\.ended\) setControlsHidden\(true\)/);
+  assert.match(app, /for \(const event of \['play', 'playing'\]\)/);
+  assert.match(app, /for \(const event of \['pause', 'ended'\]\) \{\s*player\.addEventListener\(event, \(\) => \{\s*clearTimeout\(controlsTimer\);\s*setControlsHidden\(false\);/);
+  assert.match(app, /\$\('player-controls'\)\.addEventListener\('pointerdown', showControls\)/);
+  assert.match(css, /\.player-wrap\.controls-hidden #player-controls\{[^}]*opacity:0/);
 });
 
 test('mp4 browser yang pasti 428 disembunyikan', () => {
