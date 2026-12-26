@@ -141,12 +141,28 @@ function guardedLookup(hostname, options, callback) {
   });
 }
 const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
+// fetchGuarded hanya untuk API MovieBox/player: redirect (dan URL
+// awal) ke host publik lain ditolak per hop, bukan diikuti sebagai
+// proksi terbuka dengan header yang sudah disaring.
+const MOVIEBOX_HOST_SUFFIXES = ['inmoviebox.com', 'aoneroom.com',
+  'hakunaymatata.com', 'boxmovie.app', 'movieboxhd.net',
+  'netfilm.world', 'movie-box.co', 'moviebox01.com'];
+function isAllowedMovieboxHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.+$/, '');
+  if (MOVIEBOX_HOST_SUFFIXES.some((sfx) =>
+    host === sfx || host.endsWith(`.${sfx}`))) return true;
+  return /(^|\.)moviebox\.(com|co|ph|net|co\.id|com\.id)$/.test(host) ||
+    /(^|\.)movie-box\.(com|co|ph|net|co\.id|com\.id)$/.test(host);
+}
 async function fetchGuarded(url, options = {}) {
   let current = String(url);
   let headers = { ...(options.headers || {}) };
   let method = String(options.method || 'GET').toUpperCase();
   let body = options.body;
   for (let hop = 0; hop < 4; hop++) {
+    if (!isAllowedMovieboxHost(new URL(current).hostname)) {
+      throw new Error('host upstream tidak diizinkan');
+    }
     await assertPublicHttps(current, options.signal);
     const deadline = deadlineStore.getStore();
     const signals = [options.signal].filter(Boolean);
@@ -480,7 +496,10 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
       if (signal && signal.aborted) throw new Error('permintaan dibatalkan');
       if (deadlineExpired()) throw new Error('deadline upstream habis');
       // Pesan error jaringan mentah tidak diteruskan ke pemanggil.
+      // Error jaringan kena cap host yang sama dengan HTTP retryable:
+      // satu request tidak memalu semua 9 host saat jaringan sakit.
       lastError = 'jaringan upstream gagal';
+      if (++retryableAttempts >= 4) break;
       continue;
     }
 
@@ -576,15 +595,25 @@ const WESTERN_COUNTRIES = new Set([
 // Bentuk upstream aneh (objek/array) jangan jadi "[object Object]".
 const textOf = (value) => (typeof value === 'string' ||
   typeof value === 'number' ? String(value) : '');
-const isAdultSubject = (x) => Boolean(x && (x.isPornographic ||
-  /\badult\b/i.test(textOf(x.genre)) ||
-  /(?:^|\s)18\+(?=\s|$|[^\w])/.test(textOf(x.title || x.name))));
+// Satu definisi dewasa untuk katalog (allowedContent), detail, dan
+// gerbang sources: istilah yang diblokir di katalog tidak boleh
+// lolos sebagai "normal" lewat detail/sources judul yang sama.
+const isAdultSubject = (x) => {
+  if (!x || typeof x !== 'object') return false;
+  if (x.isPornographic || x.adult) return true;
+  const hay = (`${textOf(x.title || x.name)} ` +
+    `${textOf(x.countryName || x.country)} ${textOf(x.genre)}`).toLowerCase();
+  return ['porn', 'erotic', 'adult film', 'hentai']
+      .some((w) => hay.includes(w)) ||
+    /\bxxx\b/.test(hay) ||
+    /\badult\b/.test(textOf(x.genre).toLowerCase()) ||
+    /(?:^|\s)18\+(?=\s|$|[^\w])/.test(hay);
+};
 function allowedContent(item, strictWestern = false, adult = false, allowIndia = false) {
   const title = textOf(item.title || item.name).trim();
-  if (!title || (!adult && item.isPornographic)) return false;
+  if (!title || (!adult && isAdultSubject(item))) return false;
   const country = textOf(item.countryName).trim().toLowerCase();
   const hay = `${title} ${country} ${textOf(item.genre)}`.toLowerCase();
-  if (!adult && (['porn', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w)) || /\bxxx\b/.test(hay) || /\badult\b/.test(textOf(item.genre).toLowerCase()) || /(?:^|\s)18\+(?=\s|$|[^\w])/.test(hay))) return false;
   const indiaJunk = ['india', 'pakistan', 'bangladesh', 'nepal', 'sri lanka', 'bollywood',
     'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'punjabi', 'bhojpuri', 'marathi', 'gujarati'];
   if (!adult && !allowIndia && indiaJunk.some((w) => hay.includes(w))) return false;
@@ -613,7 +642,7 @@ function toItem(item, { filterContent = true, strictWestern = false, adult = fal
     // Detail API mobile dikunci subjectId; slug asli baru diketahui dari
     // detailUrl sesudah detail dimuat, jadi kunci item = id.
     detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
-    adult: Boolean(adult || item.isPornographic || /\badult\b/i.test(textOf(item.genre)) || /(?:^|\s)18\+(?=\s|$|[^\w])/.test(title)), provider: 'moviebox',
+    adult: Boolean(adult || isAdultSubject(item)), provider: 'moviebox',
   };
 }
 
@@ -993,17 +1022,7 @@ let playerDomainAt = 0;
 // Domain player dari upstream hanya dipercaya bila milik keluarga
 // MovieBox/aoneroom/hakunaymatata; di luar itu guest token tidak
 // dikirim dan host tidak di-fetch.
-const PLAYER_SUFFIXES = ['inmoviebox.com', 'aoneroom.com',
-  'hakunaymatata.com', 'boxmovie.app', 'movieboxhd.net',
-  'netfilm.world', 'movie-box.co', 'moviebox01.com'];
-function isAllowedPlayerHost(hostname) {
-  const host = String(hostname || '').toLowerCase().replace(/\.+$/, '');
-  if (PLAYER_SUFFIXES.some((sfx) => host === sfx || host.endsWith(`.${sfx}`))) {
-    return true;
-  }
-  return /(^|\.)moviebox\.(com|co|ph|net|co\.id|com\.id)$/.test(host) ||
-    /(^|\.)movie-box\.(com|co|ph|net|co\.id|com\.id)$/.test(host);
-}
+const isAllowedPlayerHost = isAllowedMovieboxHost;
 function captureGuest(headers, hostname) {
   if (!isAllowedPlayerHost(hostname)) return;
   const raw = headers.get('x-user');
@@ -1065,6 +1084,20 @@ async function webPlayJson(host, endpoint, sid, slug, se, ep) {
   return readJsonCapped(r);
 }
 
+// Slug hanya dipercaya bila detail H5 membuktikan slug itu milik id
+// yang diminta (atau dub-nya). Detail gagal/id kosong = slug tak
+// terverifikasi: jangan dipakai untuk play/web, sumber hanya dari
+// jalur id yang status dewasanya sudah dicek.
+function slugTrust(h5, info, id, detailPath) {
+  const slug = detailPath && !/^\d+$/.test(String(detailPath))
+    ? String(detailPath) : '';
+  if (!slug) return { slug: '', verified: false, mismatch: false };
+  if (!h5 || !h5.id) return { slug, verified: false, mismatch: false };
+  const matches = String(h5.id) === String(id) ||
+    (h5.dubs || []).some((d) => String(d.id) === String(id)) ||
+    dubsOf(info).some((d) => String(d.id) === String(h5.id));
+  return { slug, verified: matches, mismatch: !matches };
+}
 async function sources(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
   // Deadline total: waterfall berhenti dan mengembalikan yang sudah
   // terkumpul, bukan menggantung menit-menitan.
@@ -1077,22 +1110,32 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   const info = await mobileDetail(id, adultAllowed).catch(() => ({}));
   // id dan detailPath wajib judul yang sama/dub-nya: cek dewasa
   // tidak boleh pada judul normal sementara sumber judul lain.
-  if (h5 && h5.id && String(h5.id) !== String(id) &&
-      !(h5.dubs || []).some((d) => String(d.id) === String(id)) &&
-      !adultAllowed) throw new Error('id/detailPath tidak cocok');
+  // Mismatch terverifikasi ditolak di mode apa pun; slug tak
+  // terverifikasi (detail H5 gagal/id kosong) tidak dipakai sama
+  // sekali, jalur slug di bawah hanya memakai slug terpercaya
+  // (dari detail terverifikasi atau dub milik id dari info mobile).
+  const trust = slugTrust(h5, info, id, detailPath);
+  if (trust.mismatch) throw new Error('id/detailPath tidak cocok');
+  const trustedSlug = trust.verified ? trust.slug : '';
   // Gerbang konsisten dengan detail: judul yang diketahui dewasa
-  // (isPornographic) tidak boleh keluar lewat /sources tanpa
-  // adult=1, dan flag-nya diteruskan ke meta stream server.
-  const detailKnown = Boolean((h5 && (h5.id || h5.title)) ||
+  // tidak boleh keluar lewat /sources tanpa adult=1, dan flag-nya
+  // diteruskan ke meta stream server. Identitas yang dihitung
+  // hanya yang terverifikasi milik id ini.
+  const detailKnown = Boolean(trust.verified ||
     (info && (info.title || info.name || info.subjectId)));
-  const knownAdult = Boolean((h5 && h5.adult) || (info && info.adult) || isAdultSubject(h5) || isAdultSubject(info));
+  const knownAdult = Boolean(isAdultSubject(info) ||
+    (trust.verified && isAdultSubject(h5)) ||
+    // Slug tak terverifikasi yang detail parsialnya berbau dewasa:
+    // fail-closed, jangan tebak-tebak di mode normal.
+    (!trust.verified && trust.slug && isAdultSubject(h5)));
   // Fail-closed: detail gagal total = status dewasa tak diketahui,
   // jangan keluarkan sumber di mode normal.
   if (!detailKnown && !adultAllowed) throw new Error('status konten tidak diketahui');
   if (knownAdult && !adultAllowed) {
     throw new Error('sumber 18+ hanya di Mode 18+');
   }
-  const dubs = h5 && h5.dubs.length ? h5.dubs : dubsOf(info);
+  const dubs = trust.verified && h5 && h5.dubs.length
+    ? h5.dubs : dubsOf(info);
   const wanted = [];
   const pick = (pattern) => {
     const dub = dubs.find((d) => pattern.test(d.label));
@@ -1102,7 +1145,8 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   pick(/original/i);
   pick(/indonesian sub/i);
   if (!wanted.length) {
-    wanted.push({ id: String(id), label: 'Original Audio', detailPath: String(detailPath || '') });
+    wanted.push({ id: String(id), label: 'Original Audio',
+      detailPath: trustedSlug });
   }
 
   const out = [];
@@ -1128,7 +1172,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
     const host = await resolvePlayerDomain();
     for (const dub of wanted) {
       if (deadlineExpired()) break;
-      const slug = dub.detailPath || String(detailPath || '');
+      const slug = dub.detailPath || trustedSlug;
       if (!slug || /^\d+$/.test(slug)) continue;
       for (const endpoint of ['play', 'download']) {
         if (deadlineExpired()) break;
@@ -1217,7 +1261,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   if (!out.length && !deadlineExpired()) {
     for (const dub of wanted) {
       if (deadlineExpired()) break;
-      const slug = dub.detailPath || (/^\d+$/.test(String(detailPath || '')) ? '' : String(detailPath || ''));
+      const slug = dub.detailPath || trustedSlug;
       if (!slug) continue;
       for (const signType of [1, 0]) {
         const data = await h5Request(`/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}&streamSignType=${signType}&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`, { refererPath: `movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&lang=id` }).catch(() => null);
@@ -1231,8 +1275,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
     }
   }
   if (!out.length && se > 0 && ep > 0 && !deadlineExpired()) {
-    const slug = slugOf(info && info.detailUrl) ||
-      (/^\d+$/.test(String(detailPath || '')) ? '' : String(detailPath || ''));
+    const slug = slugOf(info && info.detailUrl) || trustedSlug;
     const play = slug ? await webPlay(id, se, ep, slug) : null;
     for (const stream of (Array.isArray(play && play.streams) ? play.streams : []).filter(Boolean)) {
       const qualities = String(stream.resolutions || '').split(',')
@@ -1255,5 +1298,6 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
 
 module.exports = {
   SECTIONS, home, search, detail, sources, clientToken,
-  _test: { clientToken, toItem, canonicalUrl, xClientToken, xTrSignature },
+  _test: { clientToken, toItem, canonicalUrl, xClientToken, xTrSignature,
+    isAdultSubject, allowedContent, isAllowedMovieboxHost, slugTrust },
 };

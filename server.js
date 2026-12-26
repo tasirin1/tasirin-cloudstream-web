@@ -229,6 +229,9 @@ const PUBLIC_SUFFIXES = new Set([
   'pages.dev', 'workers.dev', 'blogspot.com', 'wordpress.com',
   'firebaseapp.com', 'web.app', 'appspot.com', 'azurewebsites.net',
   's3.amazonaws.com', 'r2.cloudflarestorage.com', 'cloudfront.net',
+  'koyeb.app', 'storage.googleapis.com', 'blob.core.windows.net',
+  'up.railway.app', 'cloudapp.azure.com', 'supabase.co',
+  'digitaloceanspaces.com', 'onrender.com', 'fly.dev', 'deno.dev',
 ]);
 function isIpHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
@@ -243,8 +246,10 @@ function registrableDomain(hostname) {
   // IP dan host satu label tidak punya registrable domain: kembalikan
   // host utuh supaya 45.67.89.10 tidak "se-domain" dengan evil.89.10.
   if (isIpHost(host) || parts.length <= 2) return host;
+  const suffix4 = parts.slice(-4).join('.');
   const suffix3 = parts.slice(-3).join('.');
   const suffix2 = parts.slice(-2).join('.');
+  if (PUBLIC_SUFFIXES.has(suffix4)) return parts.slice(-5).join('.');
   if (PUBLIC_SUFFIXES.has(suffix3)) return parts.slice(-4).join('.');
   if (PUBLIC_SUFFIXES.has(suffix2)) return parts.slice(-3).join('.');
   return suffix2;
@@ -395,7 +400,10 @@ const POSTER_PROVIDER_HOSTS = [
   ['sexvid', ['sexvid.xxx', 'ahcdn.com']],
 ];
 function posterProviderOf(host) {
-  const h = String(host || '').toLowerCase();
+  // Titik di ujung host (xvideos-cdn.com.) adalah host yang sama:
+  // tanpa strip, poster/sumber 18+ lolos sebagai 'lainnya'.
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   for (const [provider, domains] of POSTER_PROVIDER_HOSTS) {
     if (domains.some((d) => h === d || h.endsWith(`.${d}`))) return provider;
   }
@@ -429,8 +437,12 @@ function rewriteDashManifest(text, base) {
     let tag = src.slice(lt, gt + 1);
     const nameM = /^<\/?\s*([A-Za-z][\w:-]*)/.exec(tag);
     const name = nameM ? nameM[1].toLowerCase() : '';
+    // Nama lokal tanpa prefix namespace (dash:BaseURL, mpd:Location):
+    // prefix tidak boleh menyelundupkan elemen yang wajib dibuang.
+    const local = name.split(':').pop();
     const closing = /^<\//.test(tag);
-    if (name === 'location' || name === 'utctiming') {
+    if (local === 'location' || local === 'utctiming' ||
+        local === 'contentsteering' || local === 'patchlocation') {
       if (!closing && !/\/>$/.test(tag)) {
         const close = lower.indexOf(`</${name}`, gt);
         const closeGt = close < 0 ? -1 : src.indexOf('>', close);
@@ -438,11 +450,11 @@ function rewriteDashManifest(text, base) {
       } else i = gt + 1;
       continue;
     }
-    if (name === 'baseurl') {
+    if (local === 'baseurl') {
       if (!closing) {
         out += `<BaseURL>${base}</BaseURL>`;
         if (!/\/>$/.test(tag)) {
-          const close = lower.indexOf('</baseurl', gt);
+          const close = lower.indexOf(`</${name}`, gt);
           const closeGt = close < 0 ? -1 : src.indexOf('>', close);
           i = closeGt < 0 ? src.length : closeGt + 1;
         } else i = gt + 1;
@@ -464,6 +476,89 @@ function rewriteDashManifest(text, base) {
   }
   if (!/<BaseURL>/.test(out)) out = out.replace(/(<MPD\b[^>]{0,500}>)/, `$1<BaseURL>${base}</BaseURL>`);
   return out;
+}
+// Sniff isi manifest: ekstensi/content-type bisa bohong (playlist
+// disajikan sebagai .mp4/octet-stream), isi #EXTM3U/<MPD yang
+// menentukan wajib rewrite, bukan hint-nya.
+function sniffManifestKind(text) {
+  const head = String(text || '').replace(/^\uFEFF/, '').trimStart();
+  if (head.startsWith('#EXTM3U')) return 'hls';
+  if (/^<\?xml[\s>]/i.test(head) || /^<MPD[\s>]/i.test(head) ||
+      /^<!--/.test(head) || /^<!DOCTYPE/i.test(head)) {
+    return /<MPD[\s>]/i.test(head.slice(0, 65536)) ? 'dash' : '';
+  }
+  return '';
+}
+// Registry stream dengan cap per pemilik (IP pendaftar): pembanjir
+// mengorbankan entrinya sendiri dulu, entri room lain tidak
+// terdesak keluar oleh registrasi segmen massal.
+function createStreamRegistry(maxTotal = 12000, maxPerOwner = 3500) {
+  const entries = new Map();
+  const byKey = new Map();
+  const owners = new Map();
+  const ownerOf = (entry) => String((entry && entry.owner) || '');
+  function remove(id) {
+    const entry = entries.get(id);
+    if (!entry) return false;
+    entries.delete(id);
+    if (byKey.get(entry.key) === id) byKey.delete(entry.key);
+    const set = owners.get(ownerOf(entry));
+    if (set) {
+      set.delete(id);
+      if (!set.size) owners.delete(ownerOf(entry));
+    }
+    return true;
+  }
+  function touch(id) {
+    const entry = entries.get(id);
+    if (!entry) return;
+    entries.delete(id);
+    entries.set(id, entry);
+    const set = owners.get(ownerOf(entry));
+    if (set) { set.delete(id); set.add(id); }
+  }
+  function set(id, entry) {
+    entries.set(id, entry);
+    if (entry.key) byKey.set(entry.key, id);
+    const owner = ownerOf(entry);
+    if (owner) {
+      if (!owners.has(owner)) owners.set(owner, new Set());
+      owners.get(owner).add(id);
+    }
+  }
+  const ownerCount = (owner) => {
+    const set = owners.get(String(owner || ''));
+    return set ? set.size : 0;
+  };
+  function evict(owner = '') {
+    const now = Date.now();
+    let scanned = 0;
+    for (const [id, entry] of entries) {
+      if (++scanned > 200) break;
+      if (entry.expires < now) remove(id);
+    }
+    while (owner && ownerCount(owner) > maxPerOwner) {
+      const oldest = owners.get(owner).values().next().value;
+      if (oldest === undefined || !remove(oldest)) break;
+    }
+    while (entries.size > maxTotal) {
+      let victimOwner = '';
+      let victimCount = 0;
+      for (const [name, set] of owners) {
+        if (set.size > victimCount) { victimCount = set.size; victimOwner = name; }
+      }
+      // Pemilik yang sedang membanjiri (>600 entri) membuang miliknya
+      // sendiri dulu; pemilik kecil yang baru datang membuang milik
+      // pemilik terbesar, bukan ikut terdesak.
+      const useOwner = owner && ownerCount(owner) > 600 ? owner : victimOwner;
+      const set = useOwner ? owners.get(useOwner) : null;
+      const oldest = set && set.size
+        ? set.values().next().value : entries.keys().next().value;
+      if (oldest === undefined || !remove(oldest)) break;
+    }
+  }
+  return { entries, byKey, remove, touch, set, evict, ownerCount,
+    get size() { return entries.size; } };
 }
 function createAppServer(options = {}) {
   const repos = options.repos || parseRepos(process.env.EXTENSION_REPOS);
@@ -968,9 +1063,9 @@ function createAppServer(options = {}) {
   // Sumber video didaftarkan server lalu diproksi, supaya header yang
   // dibutuhkan CDN (Referer/Cookie) bisa dipasang dan semua anggota
   // room memutar alamat yang sama.
-  const streamRegistry = new Map();
-  const streamByKey = new Map();
-  function registerStream(url, headers, parentUrl = '', meta = null) {
+  const streamRegistry = createStreamRegistry();
+  function registerStream(url, headers, parentUrl = '', meta = null,
+      owner = '') {
     const safeHeaders = {};
     for (const [name, value] of Object.entries(headers || {}).slice(0, 20)) {
       if (!/^[a-z0-9-]{1,64}$/i.test(name) ||
@@ -981,8 +1076,8 @@ function createAppServer(options = {}) {
     }
     const key = crypto.createHash('sha256')
       .update(String(url)).update(JSON.stringify(safeHeaders)).digest('hex');
-    const existingId = streamByKey.get(key);
-    const existing = existingId && streamRegistry.get(existingId);
+    const existingId = streamRegistry.byKey.get(key);
+    const existing = existingId && streamRegistry.entries.get(existingId);
     if (existing && existing.expires > Date.now()) {
       if (meta) {
         // Registrasi ulang tidak boleh menurunkan flag dewasa.
@@ -993,36 +1088,15 @@ function createAppServer(options = {}) {
       existing.lastUsed = Date.now();
       if (parentUrl) existing.parentUrl = String(parentUrl);
       existing.expires = Math.min(Date.now() + 6 * 3600 * 1000, (existing.createdAt || Date.now()) + 24 * 3600 * 1000);
-      // Pindah ke ujung Map = urutan LRU tanpa sort.
-      streamRegistry.delete(existingId);
-      streamRegistry.set(existingId, existing);
+      streamRegistry.touch(existingId);
       return `/api/stream/${existingId}`;
     }
     const id = crypto.randomBytes(12).toString('base64url');
-    streamRegistry.set(id, { url, headers: safeHeaders, key, meta, createdAt: Date.now(),
+    streamRegistry.set(id, { url, headers: safeHeaders, key, meta,
+      owner: String(owner || '').slice(0, 80), createdAt: Date.now(),
       parentUrl: String(parentUrl || ''),
       expires: Date.now() + 6 * 3600 * 1000, lastUsed: Date.now() });
-    streamByKey.set(key, id);
-    if (streamRegistry.size > 12000) {
-      let scanned = 0;
-      for (const [k, value] of streamRegistry) {
-        if (++scanned > 200) break;
-        if (value.expires < Date.now()) {
-          streamRegistry.delete(k);
-          if (streamByKey.get(value.key) === k) streamByKey.delete(value.key);
-        }
-      }
-      // Urutan Map = LRU (registrasi/pemakaian memindah ke ujung),
-      // jadi eviction cukup ambil dari depan, tanpa sort tiap kali.
-      while (streamRegistry.size > 12000) {
-        const k = streamRegistry.keys().next().value; // cap keras O(1)
-        const value = streamRegistry.get(k);
-        streamRegistry.delete(k);
-        if (value && streamByKey.get(value.key) === k) {
-          streamByKey.delete(value.key);
-        }
-      }
-    }
+    streamRegistry.evict(String(owner || '').slice(0, 80));
     return `/api/stream/${id}`;
   }
   function sameRegistrableDomain(a, b) {
@@ -1462,7 +1536,7 @@ function createAppServer(options = {}) {
           // Semua lewat proksi server; directUrl tidak lagi dikirim.
           url: registerStream(s.url, s.headers, '',
             { adult: Boolean(resultAdult || adultAllowed || (posterProviderOf(hostOf(s.url)) !== 'moviebox' && posterProviderOf(hostOf(s.url)) !== 'lainnya')),
-              provider: provider.id }),
+              provider: provider.id }, req.ip || ''),
           directUrl: '',
         };
       }),
@@ -1536,7 +1610,7 @@ function createAppServer(options = {}) {
       ext: url.toLowerCase().split('?')[0].split('.').pop().slice(0, 10),
       signCookie: Boolean(signCookie),
     });
-    res.json({ url: registerStream(url, headers, '', meta) });
+    res.json({ url: registerStream(url, headers, '', meta, req.ip || '') });
   });
 
   async function readChunkIdle(reader, idleMs = 30000) {
@@ -1560,7 +1634,7 @@ function createAppServer(options = {}) {
     // URL capability stream tidak boleh disimpan cache browser/
     // perantara mana pun.
     res.setHeader('Cache-Control', 'private, no-store');
-    const registered = streamRegistry.get(req.params.id);
+    const registered = streamRegistry.entries.get(req.params.id);
     // Segmen DASH/HLS relatif: /api/stream/<id>/<path segmen> diteruskan
     // ke folder yang sama di CDN, host wajib sama dengan URL terdaftar.
     let entry = registered;
@@ -1588,8 +1662,7 @@ function createAppServer(options = {}) {
     if (registered && entry && registered.expires > Date.now()) {
       registered.lastUsed = Date.now();
       registered.expires = Math.min(Date.now() + 6 * 3600 * 1000, (registered.createdAt || Date.now()) + 24 * 3600 * 1000);
-      streamRegistry.delete(req.params.id);
-      streamRegistry.set(req.params.id, registered);
+      streamRegistry.touch(req.params.id);
     }
     if (!entry || entry.expires < Date.now()) {
       const now404 = Date.now();
@@ -1710,12 +1783,58 @@ function createAppServer(options = {}) {
         .send(`CDN menolak video (HTTP ${upstream.status}), coba sumber lain.`);
       return;
     }
+    const contentType = upstream.headers.get('content-type') || '';
+    const hintDash = /dash\+xml/i.test(contentType) ||
+      /\.mpd($|\?)/i.test(entry.url);
+    const hintPlaylist = /mpegurl/i.test(contentType) ||
+      /\.m3u8($|\?)/i.test(entry.url);
+    let manifestKind = hintDash ? 'dash' : hintPlaylist ? 'hls' : '';
+    // Intip isi awal passthrough: manifest yang menyamar sebagai
+    // .mp4/octet-stream (atau hint .mpd berisi HLS dan sebaliknya)
+    // tetap di-rewrite; byte intipan diteruskan apa adanya bila
+    // ternyata bukan manifest, jadi video tidak berubah.
+    let prefixReader = null;
+    let prefixChunks = [];
+    let prefixDone = false;
+    if (upstream.ok && upstream.body) {
+      prefixReader = upstream.body.getReader();
+      req.once('close', () => prefixReader.cancel().catch(() => {}));
+      let prefixBytes = 0;
+      let prefixReads = 0;
+      try {
+        while (prefixBytes < 65536 && prefixReads < 128) {
+          prefixReads++;
+          const { done, value } = await readChunkIdle(prefixReader, 15000);
+          if (done) { prefixDone = true; break; }
+          prefixChunks.push(Buffer.from(value));
+          prefixBytes += value.length;
+          const prefixText = Buffer.concat(prefixChunks).toString('utf8');
+          const sniffed = sniffManifestKind(prefixText);
+          if (sniffed) { manifestKind = sniffed; break; }
+          const head = prefixText.replace(/^\uFEFF/, '').trimStart();
+          if (head && !head.startsWith('#') && !head.startsWith('<')) break;
+          if (head.startsWith('#') && head.length >= 7) break;
+          if (head.startsWith('<') && head.length >= 10 &&
+              !/^<\?xml|^<MPD|^<!--|^<!DOCTYPE/i.test(head)) break;
+        }
+      } catch {
+        res.status(502).type('text/plain').send('Stream gagal dibaca.');
+        return;
+      }
+    }
     const readLimited = async (limit) => {
-      if (!upstream.body) return '';
-      const reader = upstream.body.getReader();
-      req.once('close', () => reader.cancel().catch(() => {}));
-      const chunks = [];
-      let total = 0;
+      if (!upstream.body && !prefixReader) return '';
+      const reader = prefixReader || upstream.body.getReader();
+      if (!prefixReader) {
+        req.once('close', () => reader.cancel().catch(() => {}));
+      }
+      const chunks = [...prefixChunks];
+      let total = chunks.reduce((n, c) => n + c.length, 0);
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        throw new Error('terlalu besar');
+      }
+      if (prefixDone) return Buffer.concat(chunks).toString('utf8');
       for (;;) {
         const { done, value } = await readChunkIdle(reader, 15000);
         if (done) break;
@@ -1728,10 +1847,7 @@ function createAppServer(options = {}) {
       }
       return Buffer.concat(chunks).toString('utf8');
     };
-    const contentType = upstream.headers.get('content-type') || '';
-    const isDash = /dash\+xml/i.test(contentType) || /\.mpd($|\?)/i.test(entry.url);
-    const isPlaylist = /mpegurl/i.test(contentType) || /\.m3u8($|\?)/i.test(entry.url);
-    if (isDash && upstream.ok) {
+    if (manifestKind === 'dash' && upstream.ok) {
       let text;
       try { text = await readLimited(2 * 1024 * 1024); }
       catch { res.status(502).type('text/plain').send('Manifest rusak.'); return; }
@@ -1745,8 +1861,9 @@ function createAppServer(options = {}) {
       res.send(rewritten);
       return;
     }
-    res.status(upstream.status);
-    if (isPlaylist && upstream.ok) {
+    if (manifestKind === 'hls' && upstream.ok) {
+      // Body hasil rewrite bukan potongan Range: status selalu 200.
+      res.status(200);
       let text;
       try { text = await readLimited(2 * 1024 * 1024); }
       catch { res.status(502).type('text/plain').send('Playlist rusak.'); return; }
@@ -1773,7 +1890,10 @@ function createAppServer(options = {}) {
       const out = [];
       let rejectPlaylist = false;
       let registeredTotal = 0;
-      const uriTotal = (text.match(/URI="/g) || []).length;
+      // URI tanpa kutip/kutip tunggal/spasi di sekitar '=' tetap
+      // dihitung kuota dan di-rewrite, bukan lolos mentah.
+      const uriTotal = (text.match(
+        /URI\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,]+)/g) || []).length;
       if (uriTotal + segmentTotal > 2500) {
         res.status(502).type('text/plain').send('Playlist terlalu banyak URI.');
         return;
@@ -1795,7 +1915,10 @@ function createAppServer(options = {}) {
         if (!trimmed) { out.push(line); continue; }
         if (trimmed.startsWith('#')) {
           let dropLine = false;
-          const rewrittenLine = line.replace(/URI="([^"]+)"/g, (m, uri) => {
+          const rewrittenLine = line.replace(
+            /URI\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))/g,
+            (m, dq, sq, uq) => {
+            const uri = dq !== undefined ? dq : sq !== undefined ? sq : uq;
             try {
               const target = new URL(uri, entry.url).href;
               if (!segmentAllowed(target)) {
@@ -1807,7 +1930,8 @@ function createAppServer(options = {}) {
               }
               if (++registeredTotal > 2500) { rejectPlaylist = true; return m; }
               return `URI="${registerStream(target,
-                headersForHost(entry.headers, entry.url, target), entry.url, entry.meta || null)}"`;
+                headersForHost(entry.headers, entry.url, target), entry.url,
+                entry.meta || null, entry.owner || req.ip || '')}"`;
             } catch {
               if (/^#EXT-X-(KEY|MAP)\b/.test(trimmed)) rejectPlaylist = true;
               else dropLine = true;
@@ -1828,7 +1952,8 @@ function createAppServer(options = {}) {
           }
           if (++registeredTotal > 2500) { rejectPlaylist = true; continue; }
           out.push(registerStream(target,
-            headersForHost(entry.headers, entry.url, target), entry.url, entry.meta || null));
+            headersForHost(entry.headers, entry.url, target), entry.url,
+                entry.meta || null, entry.owner || req.ip || ''));
         } catch {
           const prev = out.length ? out[out.length - 1].trim() : '';
           if (/^#EXTINF\b/.test(prev) || /^#EXT-X-STREAM-INF\b/.test(prev)) out.pop();
@@ -1844,22 +1969,49 @@ function createAppServer(options = {}) {
       res.send(rewritten);
       return;
     }
+    res.status(upstream.status);
     res.setHeader('Content-Type', /^(video|audio)\//i.test(contentType) ? contentType : 'video/mp4');
     for (const header of ['content-length', 'content-range', 'accept-ranges']) {
       const value = upstream.headers.get(header);
       if (value) res.setHeader(header, value);
     }
-    if (!upstream.body) {
+    if (!upstream.body && !prefixReader) {
       res.end();
       return;
     }
-    const reader = upstream.body.getReader();
-    req.on('close', () => reader.cancel().catch(() => {}));
+    const reader = prefixReader || upstream.body.getReader();
+    if (!prefixReader) req.on('close', () => reader.cancel().catch(() => {}));
     let bytes = 0;
     let truncated = false;
     const streamStarted = Date.now();
+    const writeBuf = async (buf) => {
+      bytes += buf.length;
+      if (res.write(buf)) return true;
+      // Klien lambat yang berhenti membaca juga dibatasi:
+      // drain tidak datang 30 detik = putus, slot bebas.
+      const drained = await new Promise((resolve) => {
+        const timer = setTimeout(() => { cleanup(); resolve(false); }, 30000);
+        const cleanup = () => {
+          clearTimeout(timer);
+          res.off('drain', onDrain); res.off('close', onClose);
+        };
+        const onDrain = () => { cleanup(); resolve(true); };
+        const onClose = () => { cleanup(); resolve(false); };
+        res.once('drain', onDrain);
+        res.once('close', onClose);
+      });
+      return drained && !res.destroyed;
+    };
     try {
+      for (const chunk of prefixChunks) {
+        if (!(await writeBuf(chunk))) {
+          truncated = !res.destroyed;
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
       for (;;) {
+        if (truncated || prefixDone) break;
         // Batas durasi total: upstream yang menetes 1 byte/29 detik
         // tidak boleh menahan slot stream selamanya.
         if (Date.now() - streamStarted > 10 * 60 * 1000) {
@@ -1869,26 +2021,10 @@ function createAppServer(options = {}) {
         }
         const { done, value } = await readChunkIdle(reader, 30000);
         if (done) break;
-        bytes += value.length;
-        if (!res.write(Buffer.from(value))) {
-          // Klien lambat yang berhenti membaca juga dibatasi:
-          // drain tidak datang 30 detik = putus, slot bebas.
-          const drained = await new Promise((resolve) => {
-            const timer = setTimeout(() => { cleanup(); resolve(false); }, 30000);
-            const cleanup = () => {
-              clearTimeout(timer);
-              res.off('drain', onDrain); res.off('close', onClose);
-            };
-            const onDrain = () => { cleanup(); resolve(true); };
-            const onClose = () => { cleanup(); resolve(false); };
-            res.once('drain', onDrain);
-            res.once('close', onClose);
-          });
-          if (!drained || res.destroyed) {
-            truncated = !res.destroyed;
-            await reader.cancel().catch(() => {});
-            break;
-          }
+        if (!(await writeBuf(Buffer.from(value)))) {
+          truncated = !res.destroyed;
+          await reader.cancel().catch(() => {});
+          break;
         }
       }
     } catch { /* klien putus di tengah */ }
@@ -2181,7 +2317,8 @@ function createAppServer(options = {}) {
             }
           } catch { /* ditolak di bawah */ }
           const streamId = proxyPath.split('/').pop();
-          const registeredStream = streamId && streamRegistry.get(streamId);
+          const registeredStream = streamId &&
+            streamRegistry.entries.get(streamId);
           if (!proxyPath || !registeredStream ||
               registeredStream.expires < Date.now()) return;
           registeredStream.expires = Math.min(Date.now() + 6 * 3600 * 1000, (registeredStream.createdAt || Date.now()) + 24 * 3600 * 1000);
@@ -2293,11 +2430,8 @@ function createAppServer(options = {}) {
     for (const [k, v] of roomTokens) {
       if (v.expires < now) roomTokens.delete(k);
     }
-    for (const [k, v] of streamRegistry) {
-      if (v.expires < now) {
-        streamRegistry.delete(k);
-        if (streamByKey.get(v.key) === k) streamByKey.delete(v.key);
-      }
+    for (const [k, v] of streamRegistry.entries) {
+      if (v.expires < now) streamRegistry.remove(k);
     }
     for (const [k, v] of posterCache) {
       if (now - v.at > 86400000) {
@@ -2361,5 +2495,6 @@ if (require.main === module) {
 module.exports = {
   createAppServer, parseRepos, normalizePlugin, fetchCatalog, cleanRoomCode,
   sourceKind, directEligible, isPrivateHost, guardedLookup, clientIpFromXff,
-  posterProviderOf, createConcurrencyGate,
+  posterProviderOf, createConcurrencyGate, rewriteDashManifest,
+  sniffManifestKind, createStreamRegistry, registrableDomain,
 };

@@ -434,11 +434,20 @@ window.MovieBoxClient = (() => {
   async function sourcesInner(id, detailPath, se = 0, ep = 0, ctx, adult = false) {
     const isCurrent = () => ctx.seq === sourcesSeq && !ctx.signal.aborted;
     const subject = await detail(detailPath, ctx).catch(() => ({}));
-    const dubs = (subject.dubs || []).filter(Boolean).map((d) => ({
+    // Slug hanya dipercaya bila detail membuktikan slug milik id
+    // ini/dub-nya; detail gagal/id kosong = slug tak terverifikasi,
+    // dub dan slug-nya tidak dipakai (jalur id saja).
+    const subjectId = String((subject && subject.subjectId) || '');
+    const rawDubs = (subject.dubs || []).filter(Boolean).map((d) => ({
       id: String(d.subjectId || ''),
       label: String(d.lanName || ''),
       detailPath: String(d.detailPath || ''),
     })).filter((d) => d.id);
+    const slugVerified = Boolean(subjectId &&
+      (subjectId === String(id) ||
+        rawDubs.some((d) => d.id === String(id))));
+    if (subjectId && !slugVerified) return [];
+    const dubs = slugVerified ? rawDubs : [];
     const wanted = [];
     const pick = (pattern) => {
       const dub = dubs.find((d) => pattern.test(d.label));
@@ -447,7 +456,10 @@ window.MovieBoxClient = (() => {
     pick(/indonesian dub/i);
     pick(/original/i);
     pick(/indonesian sub/i);
-    if (!wanted.length) wanted.push({ id: String(id), label: 'Original Audio', detailPath });
+    if (!wanted.length) {
+      wanted.push({ id: String(id), label: 'Original Audio',
+        detailPath: slugVerified ? detailPath : '' });
+    }
 
     const out = [];
     ctx.outRef = out;
@@ -494,7 +506,9 @@ window.MovieBoxClient = (() => {
     if (!out.length) {
       for (const dub of wanted) {
         if (!isCurrent()) return out;
-        const streams = await playStreams(dub.id, dub.detailPath || detailPath, se, ep, ctx);
+        const slug = dub.detailPath || (slugVerified ? detailPath : '');
+        if (!slug) continue;
+        const streams = await playStreams(dub.id, slug, se, ep, ctx);
         for (const stream of streams.filter(Boolean)) {
           const qualities = String(stream.resolutions || '').split(',')
             .map((q) => parseInt(q, 10)).filter((q) => q > 0);

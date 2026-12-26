@@ -461,7 +461,7 @@ test('mode 18+: tombol sidebar + saringan dewasa hanya lepas saat adult', () => 
   const fs = require('fs');
   assert.match(fs.readFileSync('public/index.html', 'utf8'), /id="toggle-adult"/);
   assert.match(fs.readFileSync('public/app.js', 'utf8'), /ADULT_SECTIONS/);
-  assert.match(fs.readFileSync('moviebox.js', 'utf8'), /!adult && item\.isPornographic/);
+  assert.match(fs.readFileSync('moviebox.js', 'utf8'), /!adult && isAdultSubject\(item\)/);
   assert.match(fs.readFileSync('moviebox.js', 'utf8'), /'X-Family-Mode': adult \? '0' : '1'/);
 });
 
@@ -880,7 +880,7 @@ test('audit v0.20.85 klien: auto-next/attempt, isAdult gabung, host/heartbeat', 
   assert.match(client, /adult: true, provider: 'moviebox'/);
   // amHost dihitung ulang reconnect/promosi; heartbeat hanya URL
   // yang sudah disiarkan, bukan attempt film baru yang pending.
-  assert.match(app, /amHost = Boolean\(hostId && hostId === myId && currentUrl/);
+  assert.match(app, /amHost = Boolean\(hostId && hostId === myId\);/);
   assert.match(app, /hostSyncedUrl = '';/);
   assert.match(app, /amHost = true;\s*hostSyncedUrl = currentUrl;/);
   assert.match(app, /currentUrl === hostSyncedUrl &&\s*!applyingRemote\) sendSync\('anchor'\)/);
@@ -1093,7 +1093,7 @@ test('audit v0.20.89 section adult flag, poster attr, media bersarang, sync klie
   assert.equal(mediaEndpointOf(nested).ext, 'mp4');
   assert.equal(mediaEndpointOf(nested).quality, 1080);
   const app = require('node:fs').readFileSync('public/app.js', 'utf8');
-  assert.match(app, /if \(!attemptCleanup\) hostSyncedUrl = currentUrl/);
+  assert.match(app, /if \(currentUrl && !attemptCleanup\) hostSyncedUrl = currentUrl/);
   assert.match(app, /loadResult === false/);
   assert.match(app, /return 'same'/);
   assert.doesNotMatch(app,
@@ -1146,7 +1146,7 @@ test('audit v0.20.90 dash linear, uri cap, token charset, reconnect host', () =>
   assert.equal((server.match(/src\.toLowerCase\(\)/g) || []).length, 1);
   assert.match(server, /registeredTotal > 2500/);
   const mb = fs.readFileSync('moviebox.js', 'utf8');
-  assert.match(mb, /h5 && h5\.adult/);
+  assert.match(mb, /isAdultSubject\(h5\)/);
   assert.match(mb, /A-Za-z0-9\._~\+/);
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.match(app, /joinedOnce && hostId === myId/);
@@ -1172,5 +1172,169 @@ test('audit v0.20.92 sections finally sesudah set, retry sync token', () => {
   assert.ok(server.indexOf('sectionsInFlight.set(provider.id, promise)') <
     server.indexOf('promise.finally'));
   const app = fs.readFileSync('public/app.js', 'utf8');
-  assert.match(app, /gen === syncGen/);
+  assert.match(app, /gen === current/);
+});
+
+test('audit loop7 server: poster dot, sniff manifest, dash prefix, registry owner', async (t) => {
+  const fs = require('node:fs');
+  const { rewriteDashManifest, sniffManifestKind, createStreamRegistry,
+    registrableDomain } = require('../server');
+  // 1: trailing dot tidak mengubah provider 18+ jadi lainnya.
+  assert.equal(posterProviderOf('cdn.xvideos-cdn.com.'), 'xvideos');
+  assert.equal(posterProviderOf('xvideos.com..'), 'xvideos');
+  assert.equal(posterProviderOf('hakunaymatata.com.'), 'moviebox');
+  // 2: sniff isi menang atas hint ekstensi/content-type.
+  assert.equal(sniffManifestKind('#EXTM3U\n#EXTINF:1,\nx.ts'), 'hls');
+  assert.equal(sniffManifestKind('\uFEFF  #EXTM3U'), 'hls');
+  assert.equal(sniffManifestKind(
+    '<?xml version="1.0"?><!-- c --><MPD></MPD>'), 'dash');
+  assert.equal(sniffManifestKind('<MPD></MPD>'), 'dash');
+  assert.equal(sniffManifestKind('\x00\x00\x00\x18ftypmp42'), '');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /sniffManifestKind\(prefixText\)/);
+  assert.match(server, /manifestKind === 'hls'/);
+  assert.match(server, /manifestKind === 'dash'/);
+  // 3: DASH prefix namespace + ContentSteering/PatchLocation dibuang.
+  const dash = rewriteDashManifest(
+    '<MPD><dash:BaseURL>https://evil.example/x/</dash:BaseURL>' +
+    '<dash:Location>https://evil.example/</dash:Location>' +
+    '<ContentSteering>https://evil.example/s</ContentSteering>' +
+    '<mpd:PatchLocation>https://evil.example/p</mpd:PatchLocation>' +
+    '<mpd:UTCTiming schemeIdUri="x" value="https://evil.example/t"/>' +
+    '<Period><SegmentTemplate media="https://evil.example/$Number$.m4s"/>' +
+    '</Period></MPD>', '/api/stream/ID/');
+  assert.ok(!dash.includes('evil.example'), dash);
+  assert.ok(dash.includes('<BaseURL>/api/stream/ID/</BaseURL>'), dash);
+  // 3: HLS URI tanpa kutip/kutip tunggal/spasi ikut rewrite+kuota.
+  assert.match(server, /URI\\s\*=\\s\*\(\?:"\[\^"\]\*"\|'\[\^'\]\*'\|\[\^\\s,\]\+\)/);
+  // 4: registry cap per pemilik, pembanjir tidak membuang korban.
+  const registry = createStreamRegistry(10, 4);
+  for (let i = 0; i < 3; i++) {
+    registry.set(`v${i}`, { key: `vk${i}`, owner: 'victim',
+      expires: Date.now() + 60000 });
+  }
+  for (let i = 0; i < 20; i++) {
+    registry.set(`a${i}`, { key: `ak${i}`, owner: 'attacker',
+      expires: Date.now() + 60000 });
+    registry.evict('attacker');
+  }
+  assert.equal(registry.ownerCount('victim'), 3);
+  assert.ok(registry.ownerCount('attacker') <= 4);
+  assert.ok(registry.size <= 10);
+  // 8 (server): suffix multi-tenant registrable.
+  assert.equal(registrableDomain('a.tenant.koyeb.app'), 'tenant.koyeb.app');
+  assert.equal(registrableDomain('bucket.s3.amazonaws.com'),
+    'bucket.s3.amazonaws.com');
+  assert.equal(registrableDomain('acct.blob.core.windows.net'),
+    'acct.blob.core.windows.net');
+  // 1 integrasi: poster 18+ trailing dot ditolak tanpa Mode 18+.
+  const { server: srv, wss } = createAppServer({ repos: [] });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => { wss.close(); srv.close(); });
+  const port = srv.address().port;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  t.after(() => ws.close());
+  await new Promise((r) => ws.once('open', r));
+  const joinedP = waitFor(ws, 'joined');
+  ws.send(JSON.stringify({ type: 'join', name: 'Host', room: 'loop7a' }));
+  const joined = await joinedP;
+  const poster = await fetch(`http://127.0.0.1:${port}/api/poster?` +
+    `u=${encodeURIComponent('https://cdn.xvideos-cdn.com./p.jpg')}`,
+  { headers: { 'x-room-token': joined.roomToken } });
+  assert.equal(poster.status, 403, 'poster 18+ trailing dot lolos');
+});
+
+test('audit loop7 provider: adult subject, redirect allowlist, private, custom, slug', () => {
+  const fs = require('node:fs');
+  const mb = require('../moviebox');
+  // 5: definisi dewasa sama katalog/detail/sources.
+  for (const title of ['Erotic Tales', 'XXX Movie', 'Hentai X',
+    'Adult Film Y', 'Porn Z', 'Film 18+']) {
+    assert.equal(mb._test.isAdultSubject({ title }), true, title);
+    assert.equal(mb._test.allowedContent({ title }), false, title);
+  }
+  assert.equal(mb._test.isAdultSubject({ title: 'Normal', genre: 'Adult' }),
+    true);
+  assert.equal(mb._test.isAdultSubject({ title: 'Normal', genre: 'Drama' }),
+    false);
+  // 6: redirect fetchGuarded hanya allowlist moviebox/player.
+  for (const host of ['api.inmoviebox.com', 'movie-box.co', 'boxmovie.app.',
+    'api7.aoneroom.com']) {
+    assert.equal(mb._test.isAllowedMovieboxHost(host), true, host);
+  }
+  for (const host of ['evil.example', 'aoneroom.com.evil.example',
+    '169.254.169.254']) {
+    assert.equal(mb._test.isAllowedMovieboxHost(host), false, host);
+  }
+  const mbSrc = fs.readFileSync('moviebox.js', 'utf8');
+  assert.match(mbSrc, /isAllowedMovieboxHost\(new URL\(current\)\.hostname\)/);
+  // 9: error jaringan kena cap host yang sama.
+  assert.match(mbSrc,
+    /jaringan upstream gagal';\s*\n\s*if \(\+\+retryableAttempts >= 4\) break;/);
+  // 10: slug tak terverifikasi/mismatch fail-closed.
+  assert.deepEqual(mb._test.slugTrust(null, { subjectId: '1' }, '1',
+    'slug-lain'), { slug: 'slug-lain', verified: false, mismatch: false });
+  assert.equal(mb._test.slugTrust({ id: '2', dubs: [] },
+    { subjectId: '1' }, '1', 'slug-b').mismatch, true);
+  assert.equal(mb._test.slugTrust({ id: '', title: 'X' }, {}, '1',
+    'slug-a').verified, false);
+  assert.equal(mb._test.slugTrust({ id: '1', dubs: [] }, {}, '1',
+    'slug-a').verified, true);
+  assert.match(mbSrc, /const trustedSlug = trust\.verified \? trust\.slug : ''/);
+  assert.ok(!mbSrc.includes("dub.detailPath || String(detailPath"),
+    'slug mentah masih dipakai');
+  // 7: adult-common private lengkap.
+  const { isPrivateAddr } = require('../providers/adult-common');
+  for (const addr of ['100.64.1.1', '192.0.0.1', '224.0.0.1',
+    '198.18.1.1', '203.0.113.1', '::ffff:127.0.0.1',
+    '64:ff9b::a9fe:a9fe', '2002:7f00:1::', 'localhost', 'x.local']) {
+    assert.equal(isPrivateAddr(addr), true, addr);
+  }
+  assert.equal(isPrivateAddr('93.184.216.34'), false);
+  // 8: custom multi-tenant + IP registrable (subprocess: env provider).
+  const { execFileSync } = require('node:child_process');
+  const out = execFileSync(process.execPath, ['-e',
+    "const c=require('./providers/custom');const r=c._test.registrableDomain;" +
+    "console.log([r('a.tenant.koyeb.app'),r('other.koyeb.app')," +
+    "r('bucket.s3.amazonaws.com'),r('x.storage.googleapis.com')," +
+    "r('acct.blob.core.windows.net'),r('45.67.89.10'),r('99.89.10')]" +
+    ".join('|'))"],
+  { env: { ...process.env,
+    CUSTOM_PROVIDER_URL: 'https://tenant.koyeb.app' }, encoding: 'utf8' });
+  assert.equal(out.trim(),
+    'tenant.koyeb.app|other.koyeb.app|bucket.s3.amazonaws.com|' +
+    'x.storage.googleapis.com|acct.blob.core.windows.net|' +
+    '45.67.89.10|99.89.10');
+});
+
+test('audit loop7 klien: retry gen, state key, host recheck, pending, promosi', () => {
+  const fs = require('node:fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  // 11: gen per aksi url/caption, heartbeat tidak membatalkan.
+  assert.match(app, /let urlSyncGen = 0;/);
+  assert.match(app, /let captionSyncGen = 0;/);
+  assert.ok(!app.includes('syncGen++'), 'gen global lama masih ada');
+  assert.match(app,
+    /const current = action === 'url' \? urlSyncGen : captionSyncGen;/);
+  // 12: currentStateKey host lewat stateKeyOf yang sama.
+  assert.match(app, /currentStateKey = stateKeyOf\(\{/);
+  assert.ok(!app.includes('source.label, source.quality, source.via].join'),
+    'kunci state host lama masih ada');
+  // 13: cek ulang host sebelum onReady/amHost.
+  const onReady = app.slice(app.indexOf('const onReady = () => {'));
+  assert.ok(onReady.indexOf('hostId !== myId') <
+    onReady.indexOf('amHost = true;'), 'onReady tanpa cek ulang host');
+  // 14: openDetail/loadSources/ganti provider hentikan attempt pending.
+  assert.ok((app.match(/cancelPendingAttempt\(\);/g) || []).length >= 3);
+  assert.match(app, /function cancelPendingAttempt\(\) \{/);
+  // 15: host promosi tanpa currentUrl tetap host (bisa stop room),
+  // heartbeat tetap terikat hostSyncedUrl.
+  assert.match(app, /if \(hostId === myId\) \{\s*\n\s*amHost = true;/);
+  assert.match(app,
+    /amHost && currentUrl && currentUrl === hostSyncedUrl &&\s*\n\s*!applyingRemote\) sendSync\('anchor'\)/);
+  // 10 klien: slug moviebox-client tak terverifikasi tidak dipakai.
+  const client = fs.readFileSync('public/moviebox-client.js', 'utf8');
+  assert.match(client, /slugVerified/);
+  assert.ok(!client.includes('dub.detailPath || detailPath'),
+    'slug mentah klien masih dipakai');
 });

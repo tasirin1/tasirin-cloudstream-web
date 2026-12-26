@@ -121,17 +121,34 @@ const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
 const SECOND_LEVEL_SUFFIXES = new Set(['co.id', 'or.id', 'ac.id', 'sch.id',
   'go.id', 'co.uk', 'org.uk', 'com.au', 'net.au', 'com.br', 'co.jp',
   'co.kr', 'com.cn', 'com.tw', 'com.sg', 'com.my', 'co.in',
-  // Suffix publik multi-tenant: tenant lain bukan domain yang sama.
+  // Suffix publik multi-tenant: tenant lain bukan domain yang sama,
+  // redirect provider custom tidak boleh menyeberang ke tenant lain.
   'github.io', 'gitlab.io', 'vercel.app', 'pages.dev', 'workers.dev',
   'netlify.app', 'herokuapp.com', 'onrender.com', 'railway.app',
   'fly.dev', 'deno.dev', 'web.app', 'firebaseapp.com', 'appspot.com',
   'azurewebsites.net', 'cloudfront.net', 'blogspot.com',
   'wordpress.com', 'tumblr.com', 'surge.sh', 'glitch.me', 'repl.co',
-  'replit.dev', 'streamlit.app', 'hf.space']);
+  'replit.dev', 'streamlit.app', 'hf.space', 'koyeb.app',
+  'supabase.co', 'digitaloceanspaces.com', 'pythonanywhere.com',
+  // Suffix tiga label (dicek sebelum dua label di bawah).
+  's3.amazonaws.com', 'storage.googleapis.com',
+  'blob.core.windows.net', 'r2.cloudflarestorage.com',
+  'up.railway.app', 'cloudapp.azure.com']);
 function registrableDomain(hostname) {
-  const parts = String(hostname || '').toLowerCase().replace(/\.+$/, '')
-    .split('.').filter(Boolean);
-  if (parts.length <= 2) return parts.join('.');
+  const host = String(hostname || '').toLowerCase()
+    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  const parts = host.split('.').filter(Boolean);
+  // IP (v4/v6/integer) tidak punya registrable domain: kembalikan
+  // utuh supaya 45.67.89.10 tidak "se-domain" dengan 99.89.10.
+  if (host.includes(':') || parts.every((x) => /^\d+$/.test(x)) ||
+      parts.length <= 2) return host;
+  // blob.core.windows.net = suffix empat label.
+  if (SECOND_LEVEL_SUFFIXES.has(parts.slice(-4).join('.'))) {
+    return parts.slice(-5).join('.');
+  }
+  if (SECOND_LEVEL_SUFFIXES.has(parts.slice(-3).join('.'))) {
+    return parts.slice(-4).join('.');
+  }
   return SECOND_LEVEL_SUFFIXES.has(parts.slice(-2).join('.'))
     ? parts.slice(-3).join('.') : parts.slice(-2).join('.');
 }
@@ -242,6 +259,7 @@ if (base && !baseUrl) {
 }
 
 module.exports = !baseUrl ? null : {
+  _test: { registrableDomain, isPrivateHost },
   id: 'custom',
   name: String(process.env.CUSTOM_PROVIDER_NAME || 'Custom').trim().slice(0, 40) || 'Custom',
   lang: 'id',

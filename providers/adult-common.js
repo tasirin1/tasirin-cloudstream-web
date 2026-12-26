@@ -1,10 +1,67 @@
 'use strict';
 const dns = require('dns');
 const { Agent, fetch: undiciFetch } = require('undici');
-function isPrivateAddr(a){return /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(a)||/^172\.(1[6-9]|2\d|3[01])\./.test(a)||a==='::1'||/^f[cd]/i.test(a)||/^fe80:/i.test(a);}
+// Daftar host privat sama lengkapnya dengan moviebox.js/custom.js:
+// CGNAT, multicast/reserved, dokumentasi, IPv6 terjemahan/6to4,
+// localhost/.local, dan bentuk integer tidak boleh lolos di sini.
+function ipv6Groups(host) {
+  let h = host;
+  const v4 = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const hi = ((Number(v4[1]) << 8) | Number(v4[2])).toString(16);
+    const lo = ((Number(v4[3]) << 8) | Number(v4[4])).toString(16);
+    h = `${h.slice(0, v4.index)}${hi}:${lo}`;
+  }
+  const halves = h.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (left.length + right.length > 8) return null;
+  const groups = [...left,
+    ...Array(8 - left.length - right.length).fill('0'), ...right]
+    .map((x) => parseInt(x || '0', 16));
+  return groups.length === 8 && groups.every((g) => Number.isFinite(g))
+    ? groups : null;
+}
+function isPrivateAddr(hostname) {
+  const host = String(hostname || '').toLowerCase()
+    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local')) return true;
+  if (host.includes(':')) {
+    const g = ipv6Groups(host);
+    if (!g) return true;
+    const [a, b, c] = g;
+    return g.slice(0, 6).every((x) => x === 0) ||
+      (a === 0 && b === 0 && c === 0 && g[3] === 0 && g[4] === 0 &&
+        g[5] === 0xffff) ||
+      (a === 0x64 && b === 0xff9b) ||
+      (a === 0x100 && b === 0 && c === 0 && g[3] === 0) ||
+      (a === 0x2001 && b === 0) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x10) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x20) ||
+      (a === 0x2001 && b === 0xdb8) ||
+      a === 0x2002 ||
+      (a & 0xfe00) === 0xfc00 ||
+      (a & 0xffc0) === 0xfe80 ||
+      (a & 0xff00) === 0xff00;
+  }
+  return /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.31\.196\.)/.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    /^(22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/.test(host) ||
+    /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
+    /^\d+$/.test(host);
+}
 const guardedDispatcher = new Agent({ connect: { lookup(hostname, options, callback) {
   if (typeof options === 'function') { callback = options; options = {}; }
-  dns.lookup(hostname, { all: true, verbatim: true }, (err, records) => {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (isPrivateAddr(host)) {
+    return callback(new Error('host tidak diizinkan'));
+  }
+  dns.lookup(host, { all: true, verbatim: true }, (err, records) => {
     if (err) return callback(err);
     if (!records.length || records.some((r) => isPrivateAddr(r.address))) return callback(new Error('host tidak diizinkan'));
     if (options && options.all) callback(null, records);
@@ -36,7 +93,7 @@ async function fetchPage(base, path, allowedHosts, label, budgetMs = 45000) {
   let res = null;
   for (let hop = 0; hop < 5; hop++) {
     const target = new URL(current);
-    const host = target.hostname;
+    const host = target.hostname.toLowerCase().replace(/\.+$/, '');
     if (target.protocol !== 'https:' ||
         (target.port && target.port !== '443') ||
         !allowedHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
@@ -202,6 +259,6 @@ const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return
 // Blok katalog dibatasi: sisa halaman (footer/rekomendasi) tidak
 // boleh meracuni poster/judul item terakhir.
 const boundBlock = (block, max = 6000) => String(block || '').slice(0, max);
-module.exports = { UA, decodeEntities, fetchPage, pageOf, posterFromBlock,
+module.exports = { UA, decodeEntities, fetchPage, pageOf, posterFromBlock, isPrivateAddr,
   safeDecode, boundBlock, unescapeUrl, parseMediaDefinitions,
   mediaEndpointOf };

@@ -371,6 +371,21 @@ let browseSeq = 0;
 let detailSeq = 0;
 let sourcesSeq = 0;
 let attemptCleanup = null;
+// Attempt pending = film lokal belum tersinkron ke room. Membuka
+// detail/ganti provider/ganti sumber di tengahnya wajib menghentikan
+// playback lokal itu, bukan membiarkannya jalan tanpa wasit.
+function cancelPendingAttempt() {
+  if (!attemptCleanup) return false;
+  attemptCleanup();
+  player.pause();
+  player.playbackRate = 1;
+  stopEngines();
+  player.removeAttribute('src');
+  player.load();
+  hostSyncedUrl = '';
+  document.body.classList.remove('playing');
+  return true;
+}
 let applyingToken = 0;
 function holdRemote(ms) {
   applyingRemote = true;
@@ -537,9 +552,9 @@ function joinRoom() {
       hostId = msg.hostId || ''; hostSince = Date.now();
       // Reconnect: peran host dihitung ulang dari server, bukan sisa
       // sebelum putus (host bisa sudah berganti/promosi berubah).
-      amHost = Boolean(hostId && hostId === myId && currentUrl &&
-        msg.state && msg.state.url === currentUrl);
-      hostSyncedUrl = amHost ? currentUrl : '';
+      amHost = Boolean(hostId && hostId === myId);
+      hostSyncedUrl = amHost && currentUrl && msg.state &&
+        msg.state.url === currentUrl ? currentUrl : '';
       const stopPending = pendingStopSync && msg.state &&
         msg.state.url && hostId === myId;
       pendingStopSync = false;
@@ -574,13 +589,16 @@ function joinRoom() {
       renderMembers(msg.members);
       if (msg.hostId) {
         hostId = msg.hostId; hostSince = Date.now();
-        // Host lama keluar: yang dipromosikan meneruskan heartbeat.
-        if (hostId === myId && currentUrl) {
+        // Host lama keluar: yang dipromosikan adalah host room
+        // walau tidak sedang memutar film lokal (currentUrl kosong):
+        // ia tetap bisa stop membersihkan state room. Heartbeat
+        // tetap hanya untuk film tersinkron (hostSyncedUrl).
+        if (hostId === myId) {
           amHost = true;
           // Attempt film baru yang belum disiarkan (attemptCleanup
           // masih ada) tidak boleh dianggap sudah tersinkron hanya
           // karena ada anggota masuk/keluar.
-          if (!attemptCleanup) hostSyncedUrl = currentUrl;
+          if (currentUrl && !attemptCleanup) hostSyncedUrl = currentUrl;
         } else { amHost = false; hostSyncedUrl = ''; }
       }
     } else if (msg.type === 'chat') {
@@ -588,7 +606,7 @@ function joinRoom() {
     } else if (msg.type === 'sync') {
       if (typeof msg.hostId === 'string' && msg.hostId) {
         hostId = msg.hostId; hostSince = Date.now();
-        amHost = hostId === myId && Boolean(currentUrl);
+        amHost = hostId === myId;
       }
       applyState(msg.state && typeof msg.state === 'object' ? msg.state : null,
         typeof msg.action === 'string' ? msg.action : '');
@@ -676,14 +694,21 @@ $('chat-form').addEventListener('submit', (e) => {
 });
 
 let stopSyncToken = 0;
-let syncGen = 0;
+// Generasi retry terpisah per aksi: heartbeat anchor/play/pause/seek
+// tidak boleh membatalkan retry url/caption, caption tidak boleh
+// membatalkan retry url, stop membatalkan keduanya.
+let urlSyncGen = 0;
+let captionSyncGen = 0;
 let lastSyncMeta = null;
 let viewerOptOutKey = '';
 let pendingStopSync = false;
 function sendSync(action, extra = {}) {
-  const gen = ++syncGen;
+  let gen = 0;
+  if (action === 'url') { gen = ++urlSyncGen; captionSyncGen++; }
+  else if (action === 'caption') gen = ++captionSyncGen;
+  else if (action === 'stop') { urlSyncGen++; captionSyncGen++; }
   if (action === 'url' && extra.meta) lastSyncMeta = extra.meta;
-  if (action !== 'stop') { stopSyncToken++; pendingStopSync = false; }
+  if (action === 'url') { stopSyncToken++; pendingStopSync = false; }
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     // Stop saat putus tidak hilang: dikirim sesudah reconnect bila
     // state lama masih jalan dan kita masih host-nya.
@@ -699,8 +724,10 @@ function sendSync(action, extra = {}) {
     // Rate-limit server bisa menelan sync cepat tanpa kabar:
     // kirim ulang sekali sesudah jendela limit lewat.
     setTimeout(() => {
-      // Stop/url/caption baru membatalkan retry basi ini.
-      if (gen === syncGen && ws && ws.readyState === WebSocket.OPEN) {
+      // Hanya aksi sejenis/stop yang membatalkan retry basi ini;
+      // heartbeat anchor di antaranya tidak ikut membatalkan.
+      const current = action === 'url' ? urlSyncGen : captionSyncGen;
+      if (gen === current && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(payload);
       }
     }, 700);
@@ -985,7 +1012,7 @@ async function applyState(state, action = '') {
     currentUrl = '';
     currentTitle = '';
     currentAdult = false;
-    amHost = false; hostSyncedUrl = '';
+    amHost = Boolean(hostId && hostId === myId); hostSyncedUrl = '';
     lastRemoteCaptionKey = '__init__'; localCaptionOverride = false;
     currentStateKey = '';
     failedStateKey = '';
@@ -1007,7 +1034,9 @@ async function applyState(state, action = '') {
     stopEngines(); applyCaption(null); player.pause();
     player.removeAttribute('src'); player.load();
     currentUrl = ''; currentTitle = ''; currentAdult = false;
-    amHost = false; hostSyncedUrl = '';
+    // Host promosi tanpa film lokal tetap host: tombol Berhenti
+    // bisa membersihkan state 18+ room ini.
+    amHost = Boolean(hostId && hostId === myId); hostSyncedUrl = '';
     lastRemoteCaptionKey = '__init__'; localCaptionOverride = false;
     currentStateKey = ''; clearPlayerSources();
     document.body.classList.remove('playing');
@@ -1228,7 +1257,7 @@ async function loadProviders() {
       cancelAutoNext(true);
       episodeContext = null;
       applySeq++;
-      if (attemptCleanup) attemptCleanup();
+      cancelPendingAttempt();
       // Batalkan respons provider lama yang masih terbang.
       sectionsSeq++; invalidateBrowse(); detailSeq++; sourcesSeq++;
       showView('browse');
@@ -1577,7 +1606,7 @@ async function openDetail(item, directPlay = false) {
   cancelAutoNext();
   episodeContext = null;
   applySeq++;
-  if (attemptCleanup) attemptCleanup();
+  cancelPendingAttempt();
   let isAdult = Boolean(item.adult ||
     (window.__adultProviderIds && window.__adultProviderIds.has(providerId)));
   if (isAdult && !adultMode) {
@@ -1670,7 +1699,7 @@ async function openDetail(item, directPlay = false) {
   const loadSources = async (se, ep, label, autoPlay = false) => {
     cancelAutoNext();
     applySeq++;
-    if (attemptCleanup) attemptCleanup();
+    cancelPendingAttempt();
     if (isAdult && !adultMode) return;
     clearPlayerSources();
     episodeContext = { detail, se, ep, loadSources };
@@ -1768,7 +1797,7 @@ async function openDetail(item, directPlay = false) {
           btn.classList.toggle('active', i === index));
         markPlayerQuality(index,
           data.sources[index] && data.sources[index].quality);
-        if (attemptCleanup) attemptCleanup();
+        cancelPendingAttempt();
         let source = data.sources[index];
         if (source && source.proxyPending &&
             /^https?:\/\//i.test(source.url || '')) {
@@ -1786,6 +1815,11 @@ async function openDetail(item, directPlay = false) {
             // Toggle 18+ dimatikan selagi register-source terbang:
             // attempt dewasa ini tidak boleh lanjut memutar/sync.
             if (isAdult && !adultMode) return;
+            if (hostId && hostId !== myId && !hostStale()) {
+              $('now-playing').textContent =
+                'Host room sudah berganti: film ini tidak disiarkan.';
+              return;
+            }
           } catch (err) {
             if (seq === applySeq) {
               $('now-playing').textContent = `Proksi gagal: ${err.message}`;
@@ -1825,8 +1859,15 @@ async function openDetail(item, directPlay = false) {
         if (wasPaused) player.pause();
         else player.play().catch(() => {});
         currentTitle = `${detail.title} ${label} [${source.label}]`;
-        currentStateKey = [detail.id, detail.detailPath, se, ep,
-          source.label, source.quality, source.via].join('|');
+        // Kunci state host wajib sama persis dengan stateKeyOf
+        // penonton (termasuk mode + URL proksi), supaya reconnect/
+        // anchor film yang sama dikenali sebagai film yang sama.
+        currentStateKey = stateKeyOf({
+          url: currentUrl,
+          meta: { id: detail.id, detailPath: detail.detailPath, se, ep,
+            label: source.label, quality: source.quality,
+            mode: source.via },
+        });
         $('now-playing').textContent = `Diputar buat room: ${currentTitle}`;
         window.scrollTo({ top: 0, behavior: 'smooth' });
         const reportPlay = (ok, probe = '', error = '') => {
@@ -1863,6 +1904,17 @@ async function openDetail(item, directPlay = false) {
         const onReady = () => {
           if (seq !== applySeq) return;
           if (isAdult && !adultMode) { cleanup(); return; }
+          // Cek ulang host tepat sebelum mengambil alih room: host
+          // bisa muncul/berganti selagi attempt memuat metadata.
+          if (hostId && hostId !== myId && !hostStale()) {
+            cleanup();
+            player.pause();
+            amHost = false; hostSyncedUrl = '';
+            $('now-playing').textContent =
+              'Kamu penonton dan host masih di room: film lokal ' +
+              'ini tidak disiarkan ke room.';
+            return;
+          }
           cleanup();
           amHost = true;
           hostSyncedUrl = currentUrl;
