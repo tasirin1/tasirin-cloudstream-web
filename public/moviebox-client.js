@@ -130,12 +130,14 @@ window.MovieBoxClient = (() => {
     const q =
       `subjectId=${encodeURIComponent(id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
       '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
-    for (const h of HOSTS) for (const signType of [0, 1]) {
-      const data = await request(
-        `/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`,
-        h, null, ctx).catch(() => null);
-      const streams = (data && data.streams) || [];
-      if (streams.length) return streams;
+    for (const endpoint of ['download', 'play']) {
+      for (const h of HOSTS) for (const signType of [0, 1]) {
+        const data = await request(
+          `/wefeed-h5api-bff/subject/${endpoint}?${q}&streamSignType=${signType}`,
+          h, null, ctx).catch(() => null);
+        const streams = (data && data.streams) || [];
+        if (streams.length) return streams;
+      }
     }
     return [];
   }
