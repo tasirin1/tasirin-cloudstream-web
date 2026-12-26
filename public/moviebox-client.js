@@ -213,8 +213,8 @@ window.MovieBoxClient = (() => {
         'x-client-info': CLIENT_INFO,
         'x-client-status': '0',
         'x-play-mode': '2',
-        'X-Family-Mode': adult ? '0' : '1',
-        'X-Content-Mode': adult ? '0' : '1',
+        // Header X-Family-Mode/X-Content-Mode sengaja tidak dikirim
+        // dari browser: preflight CORS-nya ditolak (NetworkError).
         'x-client-build': '1790144723381916466.632cf3fe507b339bc757f117f85b4c4a',
         ...(!bootstrap && mobileBearer
           ? { Authorization: `Bearer ${mobileBearer}` } : {}),
