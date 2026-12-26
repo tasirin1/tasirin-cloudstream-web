@@ -53,6 +53,8 @@ function waitFor(ws, type) {
 }
 
 test('room: dua anggota sync chat + video', async (t) => {
+  process.env.PROXY_ALLOWED_HOSTS = '93.184.216.34';
+  t.after(() => { delete process.env.PROXY_ALLOWED_HOSTS; });
   const { server, wss } = createAppServer({ repos: [] });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { wss.close(); server.close(); });
@@ -84,10 +86,18 @@ test('room: dua anggota sync chat + video', async (t) => {
   const realChat = chat.message.system ? await waitFor(b, 'chat') : chat;
   assert.equal(realChat.message.text, 'halo sayang');
 
+  const aJoinedFull = await aJoined;
+  const registered = await fetch(`http://127.0.0.1:${port}/api/movie/register-source`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json',
+      'x-room-token': aJoinedFull.roomToken },
+    body: JSON.stringify({ url: 'https://93.184.216.34/video.mp4' }),
+  }).then((r) => r.json());
+  assert.match(registered.url, /^\/api\/stream\//);
   const syncSeen = waitFor(b, 'sync');
-  a.send(JSON.stringify({ type: 'sync', action: 'url', url: 'https://x.example/api/stream/abc123', title: 'Film' }));
+  a.send(JSON.stringify({ type: 'sync', action: 'url', url: registered.url, title: 'Film' }));
   const sync = await syncSeen;
-  assert.equal(sync.state.url, '/api/stream/abc123');
+  assert.equal(sync.state.url, registered.url);
   assert.equal(sync.state.playing, true);
   assert.equal(sync.state.by, 'Tasirin');
 
@@ -253,7 +263,7 @@ test('keamanan: sources wajib token, token dicabut saat keluar, URL LAN ditolak'
   const noToken = await fetch(`http://127.0.0.1:${port}/api/movie/sources?id=1&detailPath=x`);
   assert.equal(noToken.status, 401);
   const providersRes = await fetch(`http://127.0.0.1:${port}/api/providers`);
-  assert.equal(providersRes.status, 200);
+  assert.equal(providersRes.status, 401);
 
   const a = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   const b = new WebSocket(`ws://127.0.0.1:${port}/ws`);
@@ -302,7 +312,7 @@ test('provider custom: http dimatikan, https privat ditolak', async () => {
     { env: { ...process.env, CUSTOM_PROVIDER_URL: 'http://api.example.com' }, encoding: 'utf8' });
   assert.match(httpOut, /null/);
   const privOut = execFileSync(process.execPath, ['-e',
-    "require('./providers/custom').sections().then(() => console.log('lolos')).catch((e) => console.log(e.message))"],
+    "console.log(require('./providers/custom') === null ? 'tidak diizinkan' : 'lolos')"],
     { env: { ...process.env, CUSTOM_PROVIDER_URL: 'https://127.0.0.1' }, encoding: 'utf8' });
   assert.match(privOut, /tidak diizinkan/);
 });
@@ -323,7 +333,7 @@ test('beranda: auto muat lagi saat scroll (IntersectionObserver + guard)', () =>
   const app = require('fs').readFileSync('public/app.js', 'utf8');
   assert.match(app, /new IntersectionObserver/);
   assert.match(app, /rootMargin: '600px 0px'/);
-  assert.match(app, /if \(append && \(browseLoading \|\| !browseHasMore\)\) return;/);
+  assert.match(app, /if \(append && \(browseLoading \|\| \(!browseHasMore && !manual\)\)\) return;/);
 });
 
 test('WARP mati secara bawaan, hanya opt-in operator', () => {
@@ -423,4 +433,16 @@ test('mp4 browser yang pasti 428 disembunyikan', () => {
   const app = require('fs').readFileSync('public/app.js', 'utf8');
   assert.match(app, /s\.origin !== 'server' && extOf\(s\) === 'mp4'/);
   assert.match(app, /ditolak CDN lewat proksi \(428\)/);
+});
+
+test('audit maraton: poster cap, token header, domain player divalidasi', () => {
+  const fs = require('fs');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.ok(!server.includes('upstream.arrayBuffer()'), 'poster masih tampung penuh');
+  assert.match(server, /requireRoomToken, movieRoute/);
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.ok(!app.includes('&t=${encodeURIComponent(roomToken)}'),
+    'token poster masih di query');
+  const mb = fs.readFileSync('moviebox.js', 'utf8');
+  assert.match(mb, /assertPublicHttps/);
 });

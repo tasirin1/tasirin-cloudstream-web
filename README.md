@@ -9,18 +9,19 @@ CloudStream versi web (MVP): nonton bareng dalam **room** yang tersinkron.
   play/pause, dan posisi nonton tersinkron ke semua anggota (WebSocket).
 - **Chat room** — ngobrol bareng anggota room, riwayat 100 pesan terakhir.
 - **Katalog repository ekstensi lewat env** — server membaca `EXTENSION_REPOS`
-  (alamat `repo.json` CloudStream), mengikuti `pluginLists` di dalamnya, dan
-  menampilkan daftar plugin/provider-nya di halaman utama.
+  (alamat `repo.json` CloudStream) dan mengikuti `pluginLists` di dalamnya;
+  daftarnya tersedia lewat endpoint `/api/catalog` (belum ditampilkan di UI).
 - **Menu film** — kategori Trending, Hollywood, Horor Indonesia, Anime, Kartun,
   dan genre lain; **pencarian film/series**; detail + daftar episode.
-- **Mode langsung (wasit)** — sumber yang lolos mode langsung diputar
-  dari perangkat tiap penonton (di-resolve segar per penonton, URL
-  bertanda tangan tidak dibagi); lainnya tetap lewat proksi server,
-  dan proksi juga jadi cadangan manual sumber langsung.
-  Server hanya wasit room/chat/anchor: hanya host yang menggerakkan
-  play/pause/seek + heartbeat anchor, offset jam diukur ping/pong,
-  drift penonton dikoreksi halus (playbackRate) atau seek.
-- **Player** — MP4/HLS dari sumber film, atau link HLS/MP4 yang ditempel manual.
+- **Semua lewat proksi server** — video, poster, dan subtitle diputar
+  lewat proksi server, jadi CDN melihat IP server yang sama buat host
+  dan penonton (WARP mati secara bawaan demi itu). Tidak ada pilihan
+  mode langsung. Server juga wasit room/chat/anchor: hanya host yang
+  menggerakkan play/pause/seek + heartbeat anchor, offset jam diukur
+  ping/pong, drift penonton dikoreksi halus (playbackRate) atau seek.
+- **Player buatan sendiri** — kontrol overlay ala YouTube (play/pause,
+  episode sebelum/berikutnya, seek, CC, chat lewat/danmaku, layar
+  penuh); mesin decode tetap browser + hls.js/dash.js lokal.
 
 > Catatan jujur: plugin CloudStream adalah file Android (`.cs3`) dan tidak bisa
 > dijalankan di browser. Menu film memakai API web MovieBox (provider bawaan);
@@ -35,7 +36,8 @@ Meniru CloudStream: tiap sumber adalah **provider** dengan antarmuka sama
 provider bawaan. Menambah sumber baru = buat `providers/<nama>.js` +
 provider klien bila sumbernya harus diambil dari browser pengguna, lalu
 daftarkan. Provider bawaan: MovieBox (`providers/moviebox.js` +
-`public/moviebox-client.js`, subtitle `extCaptions` ikut dibawa).
+`public/moviebox-client.js`; subtitle `extCaptions` dibawa jalur klien
+browser, jalur fallback server tidak membawa subtitle).
 
 ### Provider custom lewat env Koyeb
 
@@ -57,8 +59,9 @@ Host CDN yang boleh diproksi server dibatasi daftar putih
 (`hakunaymatata.com`, `aoneroom.com`, `inmoviebox.com`, host
 `CUSTOM_PROVIDER_URL`); tambah lewat env `PROXY_ALLOWED_HOSTS`
 (pisah koma, akhiran domain) bila CDN sumber custom berbeda.
-`CUSTOM_PROVIDER_URL` wajib `https://` (redirect ke host privat ditolak,
-respons JSON maks 2 MB). **Jangan** isi `PROXY_ALLOWED_HOSTS=*` kecuali
+`CUSTOM_PROVIDER_URL` wajib `https://` port 443 (redirect hanya ke domain
+yang sama, host privat/DNS-rebinding ditolak, respons JSON maks 2 MB,
+output provider divalidasi dan dibatasi di server). **Jangan** isi `PROXY_ALLOWED_HOSTS=*` kecuali
 sadar risikonya: itu membuka proksi server ke semua host publik bagi
 siapa pun yang bisa gabung room.
 Sesudah env diisi dan redeploy, provider muncul di pemilih **Sumber**
@@ -82,6 +85,7 @@ npm test
 | `PROXY_ALLOWED_HOSTS` | Host CDN tambahan yang boleh diproksi (pisah koma); `*` = semua host publik, sangat tidak disarankan | kosong |
 | `WARP_PROXY` | Kosong = WARP mati sengaja (semua penonton lewat IP server yang sama); isi `http://127.0.0.1:25345` untuk menghidupkan WARP container | kosong (mati) |
 | `HEALTHZ_TOKEN` | Token header `x-healthz-token` untuk log penuh `/healthz` | kosong (log penuh mati) |
+| `LOG_STREAM` | `1` = catat akhir tiap stream ke log | kosong |
 
 Contoh menambah repository lain:
 

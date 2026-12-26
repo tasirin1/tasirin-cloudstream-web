@@ -11,6 +11,123 @@
 // jadi jalur ini terbukti di HP pengguna, belum tentu di Koyeb.
 
 const crypto = require('crypto');
+const dns = require('dns');
+const { AsyncLocalStorage } = require('async_hooks');
+const { Agent, fetch: undiciFetch } = require('undici');
+
+// --- Keamanan fetch upstream: hanya https host publik port standar,
+// DNS dipaku saat koneksi (anti rebinding), body dibatasi.
+function isPrivateHost(hostname) {
+  const host = String(hostname || '').toLowerCase()
+    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  return !host || host === 'localhost' || host.endsWith('.localhost') ||
+    host.endsWith('.local') || host === '::1' || host === '::' ||
+    host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
+    host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
+    host.startsWith('2001:db8:') ||
+    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    /^198\.(1[89])\./.test(host) || /^(24\d|25[0-5])\./.test(host) ||
+    /^\d+$/.test(host);
+}
+async function assertPublicHttps(value) {
+  const target = new URL(value);
+  if (target.protocol !== 'https:' || target.username || target.password ||
+      (target.port && target.port !== '443') ||
+      isPrivateHost(target.hostname)) {
+    throw new Error('host upstream tidak diizinkan');
+  }
+  const host = target.hostname.replace(/^\[|\]$/g, '');
+  if (!/^[\d.]+$/.test(host) && !host.includes(':')) {
+    const records = await dns.promises.lookup(host,
+      { all: true, verbatim: true });
+    if (!records.length || records.some((r) => isPrivateHost(r.address))) {
+      throw new Error('host upstream tidak diizinkan');
+    }
+  }
+  return target;
+}
+function guardedLookup(hostname, options, callback) {
+  if (typeof options === 'function') { callback = options; options = {}; }
+  const host = String(hostname).replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (isPrivateHost(host)) { callback(new Error('host tidak diizinkan')); return; }
+  dns.lookup(host, { all: true, verbatim: true }, (err, records) => {
+    if (err) { callback(err); return; }
+    if (!records.length || records.some((r) => isPrivateHost(r.address))) {
+      callback(new Error('host tidak diizinkan')); return;
+    }
+    if (options && options.all) callback(null, records);
+    else callback(null, records[0].address, records[0].family);
+  });
+}
+const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
+const deadlineStore = new AsyncLocalStorage();
+const deadlineExpired = () => {
+  const deadline = deadlineStore.getStore();
+  return Boolean(deadline && Date.now() >= deadline);
+};
+async function fetchGuarded(url, options = {}) {
+  let current = String(url);
+  let headers = { ...(options.headers || {}) };
+  for (let hop = 0; hop < 4; hop++) {
+    await assertPublicHttps(current);
+    const deadline = deadlineStore.getStore();
+    const signals = [options.signal].filter(Boolean);
+    if (deadline) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('deadline upstream habis');
+      signals.push(AbortSignal.timeout(remaining));
+    }
+    const res = await undiciFetch(current, {
+      ...options, headers, redirect: 'manual',
+      signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
+      dispatcher: guardedDispatcher,
+    });
+    if (![301, 302, 303, 307, 308].includes(res.status) ||
+        !res.headers.get('location')) return res;
+    const next = new URL(res.headers.get('location'), current).href;
+    await assertPublicHttps(next);
+    if (res.body) res.body.cancel().catch(() => {});
+    if (new URL(next).hostname !== new URL(current).hostname) {
+      headers = Object.fromEntries(Object.entries(headers).filter(([name]) =>
+        !/^(authorization|cookie|x-user)$/i.test(name)));
+    }
+    current = next;
+  }
+  throw new Error('upstream terlalu banyak redirect');
+}
+async function readTextCapped(response, limit = 2 * 1024 * 1024) {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      throw new Error('respons upstream terlalu besar');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+async function readJsonCapped(response, fallback = null) {
+  try { return JSON.parse(await readTextCapped(response)); }
+  catch { return fallback; }
+}
+function sanitizeStreamHeaders(headers) {
+  const out = {};
+  for (const [name, value] of Object.entries(headers || {}).slice(0, 12)) {
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) continue;
+    if (/^(host|content-length|connection|transfer-encoding|authorization)$/i
+      .test(name)) continue;
+    out[name] = String(value).slice(0, 2000);
+  }
+  return out;
+}
 
 const WEB_HOST = 'https://movie-box.co';
 const HOSTS = [
@@ -195,7 +312,7 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
 
     let response;
     try {
-      response = await fetch(url, {
+      response = await fetchGuarded(url, {
         method,
         headers,
         body: bodyText == null ? undefined : bodyText,
@@ -210,12 +327,12 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
     if (xUser) absorbToken(xUser);
 
     if (response.status === 200) {
-      const root = await response.json().catch(() => ({}));
+      const root = await readJsonCapped(response, {});
       const dataToken = root && root.data && root.data.token;
       if (dataToken) bearer = String(dataToken);
       return root;
     }
-    const text = await response.text().catch(() => '');
+    const text = await readTextCapped(response, 65536).catch(() => '');
     lastError = `HTTP ${response.status}: ${text.slice(0, 200)}`;
     if (response.status === 403 && /not available in current region/i.test(text)) {
       // IP server di wilayah yang ditolak API mobile: semua host sama,
@@ -241,7 +358,7 @@ async function webPlay(sid, se, ep, detailPath) {
     '&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
   let response;
   try {
-    response = await fetch(`${WEB_HOST}/wefeed-h5api-bff/subject/play?${q}`, {
+    response = await fetchGuarded(`${WEB_HOST}/wefeed-h5api-bff/subject/play?${q}`, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36',
         Origin: WEB_HOST,
@@ -257,7 +374,7 @@ async function webPlay(sid, se, ep, detailPath) {
     });
   } catch { return null; }
   if (response.status !== 200) return null;
-  const root = await response.json().catch(() => null);
+  const root = await readJsonCapped(response);
   return (root && root.data) || null;
 }
 
@@ -336,7 +453,7 @@ function slugOf(value) {
 }
 
 function dubsOf(data) {
-  return ((data && data.dubs) || []).filter(Boolean).map((d) => ({
+  return ((data && data.dubs) || []).filter(Boolean).slice(0, 10).map((d) => ({
     id: String(d.subjectId || ''),
     label: String(d.lanName || d.language || d.lan || d.label || d.name || ''),
     detailPath: String(d.detailPath || slugOf(d.detailUrl)),
@@ -360,13 +477,13 @@ async function h5Request(path, { method = 'GET', body = null, refererPath = '' }
     'X-No-High-Risk-Restrict': '0',
     ...(h5Bearer ? { Authorization: `Bearer ${h5Bearer}` } : { 'X-Client-Token': clientToken() }),
   };
-  const response = await fetch('https://movie-box.co' + path, {
+  const response = await fetchGuarded('https://movie-box.co' + path, {
     method, headers, body: body == null ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(10000),
   });
   const xUser = response.headers.get('x-user');
   if (xUser) { try { h5Bearer = JSON.parse(xUser).token || h5Bearer; } catch {} }
-  const root = await response.json().catch(() => null);
+  const root = await readJsonCapped(response);
   if (root && root.code === 0) return root.data;
   throw new Error(`MovieBox H5: ${root ? root.code : response.status}`);
 }
@@ -426,6 +543,9 @@ async function mobileSearch(query, page = 1) {
 
 
 async function home(sectionKey, page = 1) {
+  if (sectionKey && !SECTIONS.some(([key]) => key === sectionKey)) {
+    throw new Error('section tidak dikenal');
+  }
   try { const list = await mobileHome(sectionKey, page); if (list.length) return list; } catch {}
   return h5Home(sectionKey, page);
 }
@@ -453,10 +573,12 @@ async function mobileDetailFull(detailPath) {
     const addSeasonInfo = async (sid) => {
       const info = await dataOf(
         `/wefeed-mobile-bff/subject-api/season-info?subjectId=${encodeURIComponent(sid)}`).catch(() => null);
-      for (const season of ((info && info.seasons) || []).filter(Boolean)) {
-        const se = season.se || 1;
+      for (const season of ((info && info.seasons) || []).filter(Boolean)
+        .slice(0, 100)) {
+        if (episodes.length >= 5000) break;
+        const se = Math.min(100, Math.max(0, parseInt(season.se, 10) || 1));
         const maxEp = Math.min(season.maxEp || 0, 2000);
-        for (let ep = 1; ep <= maxEp; ep++) {
+        for (let ep = 1; ep <= maxEp && episodes.length < 5000; ep++) {
           const key = `${se}|${ep}`;
           if (!seen.has(key)) {
             seen.add(key);
@@ -473,7 +595,8 @@ async function mobileDetailFull(detailPath) {
     if (!episodes.length) {
       const res = await dataOf(
         `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(id)}&se=1&ep=1`).catch(() => null);
-      for (const item of ((res && res.list) || []).filter(Boolean)) {
+      for (const item of ((res && res.list) || []).filter(Boolean)
+        .slice(0, 5000)) {
         const rawEp = item.episode || item.ep || 0;
         if (rawEp <= 0) continue;
         const se = rawEp >= 10000 ? Math.floor(rawEp / 10000) : rawEp >= 100 ? Math.floor(rawEp / 100) : 1;
@@ -507,13 +630,21 @@ async function mobileDetailFull(detailPath) {
 
 
 async function detail(detailPath) {
+  if (/^\d+$/.test(String(detailPath || '').trim())) {
+    return mobileDetailFull(detailPath);
+  }
   const data = await h5Request(`/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`, { refererPath: `movies/${detailPath}` });
   const subject = (data && data.subject) || {};
   const isSeries = [2, 7].includes(subject.subjectType);
   const episodes = [];
-  for (const season of ((data && data.resource && data.resource.seasons) || []).filter(Boolean)) {
-    const se = season.se || 1;
-    for (let ep = 1; ep <= Math.min(season.maxEp || 0, 2000); ep++) episodes.push({ se, ep, name: `S${se} E${ep}` });
+  for (const season of ((data && data.resource && data.resource.seasons) || [])
+    .filter(Boolean).slice(0, 100)) {
+    if (episodes.length >= 5000) break;
+    const se = Math.min(100, Math.max(0, parseInt(season.se, 10) || 1));
+    for (let ep = 1; ep <= Math.min(season.maxEp || 0, 2000) &&
+      episodes.length < 5000; ep++) {
+      episodes.push({ se, ep, name: `S${se} E${ep}` });
+    }
   }
   if (isSeries && !episodes.length) episodes.push({ se: 1, ep: 1, name: 'Episode 1' });
   return {
@@ -555,7 +686,7 @@ function captureGuest(headers) {
 async function resolvePlayerDomain() {
   if (playerDomain && Date.now() - playerDomainAt < 10 * 60 * 1000) return playerDomain;
   try {
-    const r = await fetch(`${WEB_MAIN}/wefeed-h5api-bff/media-player/get-domain`, {
+    const r = await fetchGuarded(`${WEB_MAIN}/wefeed-h5api-bff/media-player/get-domain`, {
       headers: {
         accept: 'application/json', 'accept-language': 'en-US,en;q=0.5',
         'user-agent': WEB_UA, 'x-client-info': '{"timezone":"Asia/Kolkata"}',
@@ -565,16 +696,22 @@ async function resolvePlayerDomain() {
       signal: AbortSignal.timeout(8000),
     });
     captureGuest(r.headers);
-    const root = await r.json().catch(() => null);
-    const domain = root && typeof root.data === 'string' ? root.data.replace(/\/+$/, '') : '';
+    const root = await readJsonCapped(r);
+    let domain = '';
+    try {
+      const parsed = await assertPublicHttps(
+        String((root && root.data) || '').replace(/\/+$/, ''));
+      if (!parsed.pathname || parsed.pathname === '/') domain = parsed.origin;
+    } catch { domain = ''; }
     if (domain) { playerDomain = domain; playerDomainAt = Date.now(); return domain; }
   } catch { /* fallback di bawah */ }
   return WEB_MAIN;
 }
 async function webPlayJson(host, endpoint, sid, slug, se, ep) {
+  host = (await assertPublicHttps(host)).origin;
   const referer = `${host}/spa/videoPlayPage/movies/${slug}?id=${sid}&type=/movie/detail&detailSe=${se}&detailEp=${ep}&lang=en`;
   const url = `${host}/wefeed-h5api-bff/subject/${endpoint}?subjectId=${encodeURIComponent(sid)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}`;
-  const r = await fetch(url, {
+  const r = await fetchGuarded(url, {
     headers: {
       'user-agent': WEB_UA, accept: 'application/json',
       'accept-language': 'en-US,en;q=0.9', referer, origin: host,
@@ -585,10 +722,16 @@ async function webPlayJson(host, endpoint, sid, slug, se, ep) {
     signal: AbortSignal.timeout(10000),
   });
   captureGuest(r.headers);
-  return r.json().catch(() => null);
+  return readJsonCapped(r);
 }
 
 async function sources(id, detailPath, se = 0, ep = 0) {
+  // Deadline total: waterfall berhenti dan mengembalikan yang sudah
+  // terkumpul, bukan menggantung menit-menitan.
+  return deadlineStore.run(Date.now() + 45000,
+    () => sourcesInner(id, detailPath, se, ep));
+}
+async function sourcesInner(id, detailPath, se = 0, ep = 0) {
   const h5 = detailPath && !/^\d+$/.test(String(detailPath))
     ? await detail(detailPath).catch(() => null) : null;
   const info = h5 ? {} : await mobileDetail(id).catch(() => ({}));
@@ -613,9 +756,11 @@ async function sources(id, detailPath, se = 0, ep = 0) {
     const key = `${url}|${quality}|${label}`;
     if (seen.has(key)) return false;
     seen.add(key);
+    if (out.length >= 60) return false;
     out.push({
-      url, quality, label: label || 'Original Audio',
-      codec: String(codec || ''), headers: headers || {}, via, seq: seq++,
+      url, quality, label: String(label || 'Original Audio').slice(0, 80),
+      codec: String(codec || '').slice(0, 40),
+      headers: sanitizeStreamHeaders(headers), via, seq: seq++,
     });
     return true;
   };
@@ -624,9 +769,11 @@ async function sources(id, detailPath, se = 0, ep = 0) {
   {
     const host = await resolvePlayerDomain();
     for (const dub of wanted) {
+      if (deadlineExpired()) break;
       const slug = dub.detailPath || String(detailPath || '');
       if (!slug || /^\d+$/.test(slug)) continue;
       for (const endpoint of ['play', 'download']) {
+        if (deadlineExpired()) break;
         const root = await webPlayJson(host, endpoint, dub.id, slug, se, ep).catch(() => null);
         const data = (root && root.data) || {};
         const streams = (data.streams || data.list || []).filter(Boolean);
@@ -653,6 +800,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
   // 1. Signed streams play-info per dub (+ signCookie jadi header Cookie;
   //    CDN mobile menolak Referer, jadi tidak dipasang).
   for (const dub of wanted) {
+    if (deadlineExpired()) break;
     const collect = async (s, e) => {
       const play = await dataOf(
         `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`
@@ -667,8 +815,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
       }
       return found;
     };
-    const found = await collect(se, ep);
-    if (!found && ep > 0 && !out.length) await collect(0, 0);
+    await collect(se, ep);
   }
 
   // 2. File siap pakai di detail (resourceDetectors).
@@ -679,25 +826,33 @@ async function sources(id, detailPath, se = 0, ep = 0) {
       add(res.resourceLink || res.url,
         res.resolution || detector.resolution || 0, 'Original Audio', '', {});
     }
-    if (detector.downloadUrl) add(detector.downloadUrl, 0, 'Original Audio', '', {});
+    const detEp = detector.episode || detector.ep || 0;
+    const detSe = detector.se || detector.season || 0;
+    if (detector.downloadUrl && (ep === 0 || !detEp || detEp === ep) &&
+        (se === 0 || !detSe || detSe === se)) {
+      add(detector.downloadUrl, 0, 'Original Audio', '', {});
+    }
   }
 
   // 3. Resource per episode per dub.
   for (const dub of wanted) {
+    if (deadlineExpired()) break;
     const res = await dataOf(
       `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
     ).catch(() => null);
-    const list = ((res && res.list) || []).filter(Boolean);
+    const list = ((res && res.list) || []).filter(Boolean).slice(0, 100);
     const codes = [se * 10000 + ep, se * 100 + ep];
     const chosen = list.filter((item) => codes.includes(item.episode || 0));
-    for (const item of chosen.length ? chosen : list) {
+    // Episode diminta tidak ada di daftar = jangan pakai episode lain.
+    for (const item of (ep > 0 ? chosen : list)) {
       add(item.resourceLink || item.url, item.resolution || 0, dub.label, '', {});
     }
   }
 
   // 4. Fallback H5 bertoken (jalur lama yang sumbernya terbukti keluar).
-  if (!out.length) {
+  if (!out.length && !deadlineExpired()) {
     for (const dub of wanted) {
+      if (deadlineExpired()) break;
       const slug = dub.detailPath || (/^\d+$/.test(String(detailPath || '')) ? '' : String(detailPath || ''));
       if (!slug) continue;
       for (const signType of [1, 0]) {
@@ -711,7 +866,7 @@ async function sources(id, detailPath, se = 0, ep = 0) {
       }
     }
   }
-  if (!out.length && se > 0 && ep > 0) {
+  if (!out.length && se > 0 && ep > 0 && !deadlineExpired()) {
     const slug = slugOf(info && info.detailUrl) ||
       (/^\d+$/.test(String(detailPath || '')) ? '' : String(detailPath || ''));
     const play = slug ? await webPlay(id, se, ep, slug) : null;

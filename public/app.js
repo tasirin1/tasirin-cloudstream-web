@@ -1,9 +1,16 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+// localStorage bisa melempar di mode privasi/storage diblokir: jangan
+// sampai satu akses mematikan seluruh app.
+const localStore = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* abaikan */ } },
+  remove(k) { try { localStorage.removeItem(k); } catch { /* abaikan */ } },
+};
 // Provider aktif ala CloudStream; MovieBoxClient alias lama.
-let activeProviderId = /^[a-z0-9_-]+$/i.test(localStorage.getItem('provider') || '')
-  ? localStorage.getItem('provider') : 'moviebox';
+let activeProviderId = /^[a-z0-9_-]+$/i.test(localStore.get('provider') || '')
+  ? localStore.get('provider') : 'moviebox';
 const activeProvider = () => (window.Providers
   && window.Providers.get(activeProviderId)) || null;
 function isPrivateUrl(value) {
@@ -22,15 +29,65 @@ function isPrivateUrl(value) {
       /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host);
   } catch { return true; }
 }
-const providerApi = () => `/api/provider/${activeProviderId}`;
-// Semua poster lewat proksi server juga, bukan langsung ke CDN gambar.
-function posterSrc(url) {
-  if (!url || isPrivateUrl(url)) return '';
+const providerApi = (providerId = activeProviderId) =>
+  `/api/provider/${encodeURIComponent(providerId)}`;
+// Semua endpoint movie membawa token room di header (bukan query),
+// supaya server boleh mewajibkannya tanpa token bocor ke URL/log.
+function apiFetch(url, options = {}) {
+  return fetch(url, { ...options, headers: {
+    ...(options.headers || {}),
+    ...(roomToken ? { 'x-room-token': roomToken } : {}),
+  } });
+}
+// Poster lewat proksi server, diambil dengan header token lalu jadi
+// blob URL: token tidak pernah masuk URL/DOM/riwayat. Cache blob per
+// URL poster (LRU 160) + lazy-load supaya grid tetap ringan.
+const posterCache = new Map();
+function posterBlob(url) {
+  const hit = posterCache.get(url);
+  if (hit) {
+    posterCache.delete(url);
+    posterCache.set(url, hit);
+    return hit.promise;
+  }
+  const entry = { blobUrl: '', promise: null };
+  entry.promise = apiFetch(`/api/poster?u=${encodeURIComponent(url)}`)
+    .then((r) => { if (!r.ok) throw new Error(`poster ${r.status}`); return r.blob(); })
+    .then((blob) => { entry.blobUrl = URL.createObjectURL(blob); return entry.blobUrl; })
+    .catch(() => { posterCache.delete(url); return ''; });
+  posterCache.set(url, entry);
+  while (posterCache.size > 160) {
+    const [oldUrl, old] = posterCache.entries().next().value;
+    posterCache.delete(oldUrl);
+    if (old.blobUrl) URL.revokeObjectURL(old.blobUrl);
+  }
+  return entry.promise;
+}
+const posterObserver = 'IntersectionObserver' in window
+  ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        posterObserver.unobserve(entry.target);
+        loadPoster(entry.target);
+      }
+    }, { rootMargin: '600px 0px' })
+  : null;
+function loadPoster(img) {
+  const url = img.dataset.posterUrl || '';
+  if (!url) return;
+  posterBlob(url).then((blobUrl) => {
+    if (blobUrl && img.isConnected) img.src = blobUrl;
+  });
+}
+function setPoster(img, url, eager = false) {
+  if (!url || isPrivateUrl(url)) return;
   try {
     const parsed = new URL(url, location.origin);
-    if (parsed.origin === location.origin) return parsed.pathname;
-  } catch { return ''; }
-  return `/api/poster?u=${encodeURIComponent(url)}&t=${encodeURIComponent(roomToken)}`;
+    if (parsed.origin === location.origin) { img.src = parsed.pathname; return; }
+  } catch { return; }
+  img.dataset.posterUrl = url;
+  if (eager || !posterObserver) loadPoster(img);
+  else posterObserver.observe(img);
 }
 const safeStorage = {
   get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
@@ -96,8 +153,8 @@ function holdRemote(ms) {
 
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('room-input').value = params.get('room').toUpperCase();
-else { try { $('room-input').value = localStorage.getItem('csweb-room') || ''; } catch { /* abaikan */ } }
-try { $('name-input').value = localStorage.getItem('csweb-name') || ''; } catch { /* abaikan */ }
+else { try { $('room-input').value = localStore.get('csweb-room') || ''; } catch { /* abaikan */ } }
+try { $('name-input').value = localStore.get('csweb-name') || ''; } catch { /* abaikan */ }
 
 function randomRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -128,10 +185,11 @@ function cancelAutoNext(clearContext = false) {
 }
 function saveHistory(item) {
   try {
-    const list = JSON.parse(localStorage.getItem('history') || '[]')
-      .filter((x) => x && x.detailPath !== item.detailPath);
+    const list = JSON.parse(localStore.get('history') || '[]')
+      .filter((x) => x && !(x.detailPath === item.detailPath &&
+        (x.provider || 'moviebox') === (item.provider || 'moviebox')));
     list.unshift(item);
-    localStorage.setItem('history', JSON.stringify(list.slice(0, 12)));
+    localStore.set('history', JSON.stringify(list.slice(0, 12)));
   } catch { /* abaikan */ }
   renderHistory();
 }
@@ -139,7 +197,7 @@ function renderHistory() {
   const grid = $('history-grid');
   if (!grid) return;
   let list = [];
-  try { list = JSON.parse(localStorage.getItem('history') || '[]'); } catch { list = []; }
+  try { list = JSON.parse(localStore.get('history') || '[]'); } catch { list = []; }
   list = Array.isArray(list) ? list.filter((x) => x && x.detailPath && x.title) : [];
   $('history-empty').classList.toggle('hidden', Boolean(list.length));
   grid.innerHTML = '';
@@ -172,9 +230,9 @@ player.addEventListener('timeupdate', () => {
   const pos = player.currentTime || 0;
   const dur = player.duration || 0;
   if (pos > 10 && (!dur || pos < dur - 30)) {
-    localStorage.setItem(resumeKey, String(Math.floor(pos)));
+    localStore.set(resumeKey, String(Math.floor(pos)));
   } else if (dur && pos >= dur - 30) {
-    localStorage.removeItem(resumeKey);
+    localStore.remove(resumeKey);
   }
 });
 const roomHeaders = () => ({ 'Content-Type': 'application/json',
@@ -191,7 +249,7 @@ function joinRoom() {
   }
   $('login-error').textContent = '';
   safeStorage.remove('csweb-no-auto');
-  try { localStorage.setItem('csweb-name', myName); localStorage.setItem('csweb-room', roomCode); } catch { /* abaikan */ }
+  localStore.set('csweb-name', myName); localStore.set('csweb-room', roomCode);
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   if (ws) { try { ws.close(); } catch { /* abaikan */ } }
@@ -307,6 +365,7 @@ function renderChat(message, history = false) {
   }
   const log = $('chat-log');
   log.appendChild(div);
+  while (log.childElementCount > 200) log.firstElementChild.remove();
   log.scrollTop = log.scrollHeight;
   if (!history && !message.system && message.name !== myName &&
       !document.body.classList.contains('chat-open') &&
@@ -351,14 +410,16 @@ function loadVideo(url, extHint = '') {
   } catch { /* ditolak di bawah */ }
   if (!proxyPath) {
     $('now-playing').textContent = 'URL ditolak: bukan proksi server.';
-    return;
+    return false;
   }
   url = proxyPath;
   $('player-box').classList.remove('hidden');
-  if (url === currentUrl) return;
+  if (url === currentUrl) return false;
   currentUrl = url;
   stopEngines();
-  if (/\.m3u8($|\?)/i.test(url) && window.Hls && Hls.isSupported()) {
+  const ext = String(extHint || '').toLowerCase().replace(/^\./, '');
+  if ((/\.m3u8($|\?)/i.test(url) || ext === 'm3u8' || ext === 'hls') &&
+      window.Hls && Hls.isSupported()) {
     hls = new Hls();
     hls.on(Hls.Events.ERROR, (event, data) => {
       lastEngineError = `hls:${data && data.type}:${data && data.details}`;
@@ -366,7 +427,7 @@ function loadVideo(url, extHint = '') {
     });
     hls.loadSource(url);
     hls.attachMedia(player);
-  } else if ((/\.mpd($|\?)/i.test(url) || extHint === 'mpd') && window.dashjs) {
+  } else if ((/\.mpd($|\?)/i.test(url) || ext === 'mpd' || ext === 'dash') && window.dashjs) {
     // DASH (sumber hevc MovieBox): dash.js + MSE browser.
     dash = dashjs.MediaPlayer().create();
     dash.updateSettings({ streaming: {
@@ -381,6 +442,7 @@ function loadVideo(url, extHint = '') {
   } else {
     player.src = url;
   }
+  return true;
 }
 
 let captionBlobUrl = '';
@@ -389,20 +451,21 @@ let appliedCaptionUrl = '__none__';
 async function applyCaption(caption) {
   const url = (caption && caption.url) || '';
   if (url === appliedCaptionUrl) return;
-  appliedCaptionUrl = url;
   const seq = ++captionSeq;
   for (const track of [...player.querySelectorAll('track')]) track.remove();
   if (captionBlobUrl) { URL.revokeObjectURL(captionBlobUrl); captionBlobUrl = ''; }
-  if (!caption || !caption.url) return;
+  if (!caption || !caption.url) { appliedCaptionUrl = ''; return; }
   try {
     // Lewat proksi server: CDN subtitle belum tentu mengizinkan CORS.
     const registered = await fetch('/api/movie/register-source', {
       method: 'POST', headers: roomHeaders(),
       body: JSON.stringify({ url: caption.url }),
     }).then((r) => r.json());
-    if (!registered.url || seq !== captionSeq) return;
+    if (seq !== captionSeq) return;
+    if (!registered.url) throw new Error(registered.error || 'subtitle gagal');
     const response = await fetch(registered.url);
-    if (!response.ok || seq !== captionSeq) return;
+    if (seq !== captionSeq) return;
+    if (!response.ok) throw new Error(`subtitle ${response.status}`);
     let text = await response.text();
     if (seq !== captionSeq) return;
     if (!/^WEBVTT/.test(text.trim())) {
@@ -420,7 +483,12 @@ async function applyCaption(caption) {
     track.default = true;
     player.appendChild(track);
     if (player.textTracks[0]) player.textTracks[0].mode = 'showing';
-  } catch { /* subtitle gagal tidak mengganggu putar */ }
+    // Hanya tandai terpasang sesudah benar-benar berhasil, supaya
+    // anchor berikutnya boleh mencoba lagi bila tadi gagal.
+    if (seq === captionSeq) appliedCaptionUrl = url;
+  } catch {
+    if (seq === captionSeq) appliedCaptionUrl = '__none__';
+  }
 }
 function selectedCaption() {
   const sel = $('subtitle-select');
@@ -454,6 +522,7 @@ async function applyState(state, action = '') {
     currentTitle = '';
     currentStateKey = '';
     failedStateKey = '';
+    resumeKey = '';
     lastRemoteState = null;
     document.body.classList.remove('playing');
     $('player-box').classList.add('hidden');
@@ -485,6 +554,7 @@ async function applyState(state, action = '') {
     return;
   }
   amHost = false;
+  resumeKey = ''; // film host bukan resume pribadi penonton
   if (attemptCleanup) attemptCleanup();
   holdRemote(15000);
   playerErrorHandler = () => {
@@ -501,7 +571,8 @@ async function applyState(state, action = '') {
   }
   failedStateKey = '';
   currentStateKey = incomingKey;
-  loadVideo(state.url, (state.meta && (state.meta.ext || state.meta.kind)) || '');
+  const changed = loadVideo(state.url,
+    (state.meta && (state.meta.ext || state.meta.kind)) || '');
   if (state.meta && state.meta.captionUrl) {
     applyCaption({ lang: state.meta.captionLang || '', url: state.meta.captionUrl });
   }
@@ -522,7 +593,9 @@ async function applyState(state, action = '') {
     } else player.pause();
     holdRemote(600);
   };
-  if (player.readyState >= 1) seekTo();
+  // Sumber baru: readyState bisa sisa video lama, wajib tunggu
+  // loadedmetadata milik sumber ini sebelum seek/play.
+  if (!changed && player.readyState >= 1) seekTo();
   else player.addEventListener('loadedmetadata', seekTo, { once: true });
 }
 
@@ -535,7 +608,10 @@ player.addEventListener('seeked', () => { if (!applyingRemote && currentUrl && a
 
 // ---------------------------------------------------------- menu & film
 
-let browseMode = { kind: 'section', key: '', name: 'Trending', page: 1 };
+let browseMode = { kind: 'section', key: '', name: 'Trending', page: 1,
+  providerId: activeProviderId };
+let sectionsSeq = 0;
+let browseSeen = new Set();
 
 function showView(name) {
   $('browse-view').classList.toggle('hidden', name !== 'browse');
@@ -547,7 +623,7 @@ $('history-back').addEventListener('click', () => showView('browse'));
 
 async function loadProviders() {
   try {
-    const data = await fetch('/api/providers').then((r) => r.json());
+    const data = await apiFetch('/api/providers').then((r) => r.json());
     const sel = $('provider-select');
     sel.innerHTML = '';
     for (const p of data.providers) {
@@ -562,7 +638,9 @@ async function loadProviders() {
     sel.value = activeProviderId;
     sel.addEventListener('change', () => {
       activeProviderId = sel.value;
-      localStorage.setItem('provider', activeProviderId);
+      localStore.set('provider', activeProviderId);
+      // Batalkan respons provider lama yang masih terbang.
+      sectionsSeq++; browseSeq++; detailSeq++; sourcesSeq++;
       showView('browse');
       loadSections();
     });
@@ -571,8 +649,12 @@ async function loadProviders() {
 
 async function loadSections() {
   renderHistory();
+  const providerId = activeProviderId;
+  const seq = ++sectionsSeq;
   try {
-    const data = await fetch(`${providerApi()}/sections`).then((r) => r.json());
+    const data = await apiFetch(`${providerApi(providerId)}/sections`)
+      .then((r) => r.json());
+    if (seq !== sectionsSeq || providerId !== activeProviderId) return;
     const box = $('sections');
     box.innerHTML = '';
     data.sections.forEach((section, index) => {
@@ -583,15 +665,19 @@ async function loadSections() {
       btn.addEventListener('click', () => {
         box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        browseMode = { kind: 'section', key: section.key, name: section.name, page: 1 };
+        browseMode = { kind: 'section', key: section.key, name: section.name,
+          page: 1, providerId };
         loadBrowse(false);
       });
       box.appendChild(btn);
     });
-    browseMode = { kind: 'section', key: data.sections[0].key, name: data.sections[0].name, page: 1 };
+    browseMode = { kind: 'section', key: data.sections[0].key,
+      name: data.sections[0].name, page: 1, providerId };
     loadBrowse(false);
   } catch {
-    $('browse-error').textContent = 'Menu film gagal dimuat.';
+    if (seq === sectionsSeq) {
+      $('browse-error').textContent = 'Menu film gagal dimuat.';
+    }
   }
 }
 
@@ -599,11 +685,12 @@ $('search-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const q = $('search-input').value.trim();
   if (!q) return;
-  browseMode = { kind: 'search', key: q, name: `Hasil cari: ${q}`, page: 1 };
+  browseMode = { kind: 'search', key: q, name: `Hasil cari: ${q}`, page: 1,
+    providerId: activeProviderId };
   showView('browse');
   loadBrowse(false);
 });
-$('load-more').addEventListener('click', () => loadBrowse(true));
+$('load-more').addEventListener('click', () => loadBrowse(true, true));
 
 // Auto muat lagi saat scroll mendekati bawah (tombol tetap ada buat
 // cadangan/manual). Observer menembak sebelum tombol benar-benar terlihat.
@@ -622,8 +709,10 @@ if ('IntersectionObserver' in window) {
   }, { rootMargin: '600px 0px' }).observe($('load-more'));
 }
 
-async function loadBrowse(append) {
-  if (append && (browseLoading || !browseHasMore)) return;
+async function loadBrowse(append, manual = false) {
+  // Auto berhenti sesudah gagal, tetapi klik manual boleh mencoba lagi.
+  if (append && (browseLoading || (!browseHasMore && !manual))) return;
+  if (!append) browseSeen = new Set();
   const seq = ++browseSeq;
   browseLoading = true;
   if (append) {
@@ -634,11 +723,12 @@ async function loadBrowse(append) {
   $('browse-error').textContent = '';
   if (!append) $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>';
   const page = append ? browseMode.page + 1 : browseMode.page;
+  const api = providerApi(browseMode.providerId || activeProviderId);
   const url = browseMode.kind === 'search'
-    ? `${providerApi()}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
-    : `${providerApi()}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
+    ? `${api}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}`
+    : `${api}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
   try {
-    const data = await fetch(url).then((r) => r.json());
+    const data = await apiFetch(url).then((r) => r.json());
     if (seq !== browseSeq) return;
     if (data.error) throw new Error(data.error);
     if (!append) $('movie-grid').innerHTML = '';
@@ -646,8 +736,17 @@ async function loadBrowse(append) {
       $('movie-grid').innerHTML = '<p class="muted">Nggak ada film di sini.</p>';
     }
     browseMode.page = page;
-    (Array.isArray(data.items) ? data.items : []).forEach((item) => $('movie-grid').appendChild(movieCard(item)));
-    browseHasMore = Array.isArray(data.items) && data.items.length >= 10;
+    let added = 0;
+    for (const item of (Array.isArray(data.items) ? data.items : [])) {
+      const key = `${browseMode.providerId || activeProviderId}:` +
+        `${item.id || item.detailPath || item.title || ''}`;
+      if (browseSeen.has(key)) continue;
+      browseSeen.add(key);
+      $('movie-grid').appendChild(movieCard(item));
+      added++;
+    }
+    browseHasMore = Array.isArray(data.items) && data.items.length >= 10 &&
+      added > 0;
     $('load-more').classList.toggle('hidden', !browseHasMore);
   } catch (err) {
     if (seq !== browseSeq) return;
@@ -671,9 +770,9 @@ function movieCard(item) {
   card.type = 'button';
   card.className = 'movie-card';
   const img = document.createElement('img');
-  img.src = posterSrc(item.poster);
   img.alt = '';
   img.loading = 'lazy';
+  setPoster(img, item.poster);
   const meta = document.createElement('div');
   meta.className = 'meta';
   const title = document.createElement('h3');
@@ -688,6 +787,7 @@ function movieCard(item) {
 }
 
 async function openDetail(item) {
+  const providerId = item.provider || activeProviderId;
   const seq = ++detailSeq;
   showView('detail');
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -695,7 +795,8 @@ async function openDetail(item) {
   body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
   let detail;
   try {
-    detail = await fetch(`${providerApi()}/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
+    detail = await apiFetch(
+      `${providerApi(providerId)}/detail?detailPath=${encodeURIComponent(item.detailPath)}`)
       .then((r) => r.json());
     if (seq !== detailSeq) return;
     if (detail.error) throw new Error(detail.error);
@@ -708,8 +809,8 @@ async function openDetail(item) {
   const head = document.createElement('div');
   head.className = 'detail-head';
   const img = document.createElement('img');
-  img.src = posterSrc(detail.poster);
   img.alt = '';
+  setPoster(img, detail.poster, true);
   const info = document.createElement('div');
   const title = document.createElement('h2');
   title.textContent = detail.title;
@@ -733,22 +834,23 @@ async function openDetail(item) {
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
     sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
-      const client = window.Providers && window.Providers.get(activeProviderId);
+      const client = window.Providers && window.Providers.get(providerId);
       const data = client
         ? { sources: await client.sources(detail.id, detail.detailPath, se, ep),
             captions: client.lastCaptions || [] }
-        : await fetch(`${providerApi()}/sources?id=${encodeURIComponent(detail.id)}` +
-            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${se}&ep=${ep}`,
-            { headers: { 'x-room-token': roomToken } })
+        : await apiFetch(`${providerApi(providerId)}/sources?id=${encodeURIComponent(detail.id)}` +
+            `&detailPath=${encodeURIComponent(detail.detailPath)}&se=${se}&ep=${ep}`)
             .then((r) => r.json());
       if (seq !== sourcesSeq) return;
       sourceBox.innerHTML = '';
       if (!Array.isArray(data.sources) || !data.sources.length) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
-        if (activeProvider() && activeProvider().lastDiag) {
+        const diagClient = window.Providers &&
+          window.Providers.get(providerId);
+        if (diagClient && diagClient.lastDiag) {
           const diag = document.createElement('p');
           diag.className = 'muted';
-          diag.textContent = activeProvider().lastDiag;
+          diag.textContent = diagClient.lastDiag;
           sourceBox.appendChild(diag);
         }
         return;
@@ -759,7 +861,9 @@ async function openDetail(item) {
       data.sources = data.sources.map((s) => s.origin === 'server'
         ? { ...s, via: 'proksi' }
         : { ...s, via: 'proksi', proxyPending: true });
-      const extOf = (s) => String(s.url || '').toLowerCase().split('?')[0].split('.').pop();
+      const extOf = (s) => String(s.ext || s.kind ||
+        String(s.url || '').toLowerCase().split('?')[0].split('.').pop())
+        .toLowerCase().replace(/^\./, '');
       const pathRank = (s) => (extOf(s) === 'mpd' ? 0
         : extOf(s) === 'm3u8' ? 1 : 2);
       const qualityRank = (s) => (s.quality === 720 ? 0
@@ -828,11 +932,8 @@ async function openDetail(item) {
           $('now-playing').textContent = 'Semua sumber gagal diputar di browser ini.';
           return;
         }
-        resumeKey = `resume:${activeProviderId}:${detail.detailPath}:${se}:${ep}`;
-        saveHistory({ id: detail.id, title: detail.title, poster: detail.poster,
-          year: detail.year, type: detail.type, rating: detail.rating,
-          detailPath: detail.detailPath });
-        const resumeAt = Number(localStorage.getItem(resumeKey)) || 0;
+        resumeKey = `resume:${providerId}:${detail.detailPath}:${se}:${ep}`;
+        const resumeAt = Number(localStore.get(resumeKey)) || 0;
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
         currentUrl = null;
@@ -878,6 +979,11 @@ async function openDetail(item) {
         const onReady = () => {
           if (seq !== applySeq) return;
           cleanup();
+          // History hanya sesudah metadata terbukti bisa diputar.
+          saveHistory({ id: detail.id, title: detail.title,
+            poster: detail.poster, year: detail.year, type: detail.type,
+            rating: detail.rating, detailPath: detail.detailPath,
+            provider: providerId });
           if (resumeAt > 10 && player.duration && resumeAt < player.duration - 30) {
             player.currentTime = resumeAt;
             $('now-playing').textContent =
@@ -1054,7 +1160,7 @@ $('fullscreen').addEventListener('click', () => {
 // ===== Player buatan sendiri (kontrol overlay, bukan bawaan browser) =====
 // Mesin decode tetap browser + hls.js/dash.js lokal; yang buatan sendiri
 // adalah kontrolnya, supaya sama di semua browser dan chat bisa lewat.
-let danmakuOn = localStorage.getItem('danmaku') !== 'off';
+let danmakuOn = localStore.get('danmaku') !== 'off';
 let controlsTimer = null;
 const fmtTime = (sec) => {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -1079,7 +1185,8 @@ function refreshPlayerUi() {
   $('player-big-play').textContent = playing ? '⏸' : '▶';
   $('player-time').textContent =
     `${fmtTime(player.currentTime)} / ${fmtTime(player.duration)}`;
-  if (player.duration && document.activeElement !== $('player-seek')) {
+  if (player.duration &&
+      (document.activeElement !== $('player-seek') || !canControl())) {
     $('player-seek').value = String(Math.round(
       (player.currentTime / player.duration) * 1000));
   }
@@ -1133,23 +1240,50 @@ $('player-cc').addEventListener('click', () => {
   sel.dispatchEvent(new Event('change'));
   $('player-cc').classList.toggle('off', !sel.value);
 });
-player.addEventListener('click', togglePlay);
-player.addEventListener('dblclick', (e) => {
-  const rect = player.getBoundingClientRect();
-  seekBy(e.clientX < rect.left + rect.width / 2 ? -10 : 10);
+// Tap ala YouTube: kontrol tersembunyi -> tap pertama hanya
+// memunculkan kontrol; tap tunggal berikutnya play/pause (ditunda
+// sebentar), double-tap kiri/kanan seek -/+10 detik.
+let tapTimer = null;
+let lastTapAt = 0;
+player.addEventListener('click', (e) => {
+  const wrap = $('player-wrap');
+  if (wrap.classList.contains('controls-hidden')) {
+    showControls();
+    lastTapAt = 0;
+    return;
+  }
+  const now = Date.now();
+  if (now - lastTapAt < 300) {
+    clearTimeout(tapTimer);
+    tapTimer = null;
+    lastTapAt = 0;
+    const rect = player.getBoundingClientRect();
+    seekBy(e.clientX < rect.left + rect.width / 2 ? -10 : 10);
+    return;
+  }
+  lastTapAt = now;
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => { tapTimer = null; togglePlay(); }, 300);
 });
-$('player-wrap').addEventListener('pointermove', showControls);
-$('player-wrap').addEventListener('touchstart', showControls,
-  { passive: true });
+$('player-wrap').addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') showControls();
+});
 $('player-seek').addEventListener('input', () => {
   showControls();
-  if (!canControl() || !player.duration) return;
+  if (!canControl() || !player.duration) {
+    refreshPlayerUi(); // penonton: bar kembali ke posisi video
+    return;
+  }
   player.currentTime = (Number($('player-seek').value) / 1000) *
     player.duration;
 });
+$('player-seek').addEventListener('change', () => {
+  refreshPlayerUi();
+  $('player-seek').blur();
+});
 $('player-danmaku').addEventListener('click', () => {
   danmakuOn = !danmakuOn;
-  localStorage.setItem('danmaku', danmakuOn ? 'on' : 'off');
+  localStore.set('danmaku', danmakuOn ? 'on' : 'off');
   refreshPlayerUi();
 });
 $('player-full').addEventListener('click', () => {
@@ -1174,6 +1308,9 @@ for (const event of ['playing', 'canplay', 'seeked', 'pause', 'error']) {
 document.addEventListener('keydown', (e) => {
   if ($('player-box').classList.contains('hidden')) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  // Spasi di tombol fokus = klik tombol itu saja, jangan dobel toggle.
+  if ((e.code === 'Space' || e.key === ' ') &&
+      document.activeElement.tagName === 'BUTTON') return;
   if (e.code === 'Space' || e.key === 'k') {
     e.preventDefault(); togglePlay();
   } else if (e.key === 'ArrowLeft') seekBy(-10);

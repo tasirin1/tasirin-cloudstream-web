@@ -11,9 +11,13 @@ window.MovieBoxClient = (() => {
   const HOSTS = ['https://movie-box.co', 'https://h5-api.aoneroom.com'];
   let bearer = '';
   let host = HOSTS[0];
+  let roomToken = '';
+  const roomHeaders = () => roomToken ? { 'x-room-token': roomToken } : {};
 
   async function clientToken() {
-    const data = await fetch('/api/provider/moviebox/client-token', { signal: AbortSignal.timeout(8000) }).then((r) => r.json());
+    const data = await fetch('/api/provider/moviebox/client-token', {
+      signal: AbortSignal.timeout(8000), headers: roomHeaders(),
+    }).then((r) => r.json());
     return data.token;
   }
 
@@ -343,20 +347,25 @@ window.MovieBoxClient = (() => {
     }
   }
 
-  let roomToken = '';
   let sourcesQueue = Promise.resolve();
+  let sourcesSeq = 0;
   function sources(id, detailPath, se = 0, ep = 0) {
-    // Serial: state diag/caption/token bersama tidak saling menimpa.
-    const run = sourcesQueue.then(() => Promise.race([
-      sourcesInner(id, detailPath, se, ep),
+    // Serial + sequence guard: antrean menunggu pekerjaan ASLI selesai
+    // (bukan promise race timeout), jadi run lama yang timeout tidak
+    // bisa menimpa diag/caption run berikutnya.
+    const seq = ++sourcesSeq;
+    const inner = sourcesQueue.then(() =>
+      sourcesInner(id, detailPath, se, ep, seq));
+    sourcesQueue = inner.catch(() => {});
+    return Promise.race([
+      inner,
       new Promise((_, reject) => setTimeout(
         () => reject(new Error('sumber timeout')), 45000)),
-    ]));
-    sourcesQueue = run.catch(() => {});
-    return run;
+    ]);
   }
 
-  async function sourcesInner(id, detailPath, se = 0, ep = 0) {
+  async function sourcesInner(id, detailPath, se = 0, ep = 0, seq = 0) {
+    const isCurrent = () => seq === sourcesSeq;
     const subject = await detail(detailPath).catch(() => ({}));
     const dubs = (subject.dubs || []).filter(Boolean).map((d) => ({
       id: String(d.subjectId || ''),
@@ -389,6 +398,7 @@ window.MovieBoxClient = (() => {
     captions.length = 0;
     window.MovieBoxClient.lastCaptions = [];
     await mobileSources(wanted, se, ep, add).catch(() => null);
+    if (!isCurrent()) return out;
     diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
     // 2. Server (MovieBoxWeb + header signCookie lewat proksi).
     if (!out.length) {
@@ -398,12 +408,17 @@ window.MovieBoxClient = (() => {
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
           , { signal: AbortSignal.timeout(30000),
               headers: { 'x-room-token': roomToken } }).then((r) => r.json());
-        for (const s of data.sources || []) out.push({ ...s, origin: 'server' });
+        for (const s of data.sources || []) {
+          out.push({ ...s, origin: 'server',
+            ext: s.ext || s.kind ||
+              String(s.url || '').toLowerCase().split('?')[0].split('.').pop() });
+        }
         for (const c of data.captions || []) {
           if (c && c.url) captions.push({ lang: c.lang || '', url: c.url });
         }
       } catch { /* lanjut H5 */ }
       diag.push(`server:${out.length}`);
+      if (!isCurrent()) return out;
     }
     // 3. API web H5 lama.
     if (!out.length) {
@@ -418,6 +433,7 @@ window.MovieBoxClient = (() => {
         }
       }
     }
+    if (!isCurrent()) return out;
     diag.push(`akhir:${out.length} sub:${captions.length}`);
     window.MovieBoxClient.lastCaptions = captions.slice();
     diag.push(out.slice(0, 6).map((x) =>

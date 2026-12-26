@@ -6,8 +6,21 @@
 const registry = new Map();
 
 function register(provider) {
-  if (!provider || !provider.id || !provider.name) {
-    throw new Error('provider wajib punya id dan name');
+  if (!provider || typeof provider.id !== 'string' ||
+      !/^[a-z0-9_-]{1,40}$/.test(provider.id) ||
+      typeof provider.name !== 'string' || !provider.name.trim() ||
+      provider.name.length > 80) {
+    throw new Error('provider wajib punya id dan name yang valid');
+  }
+  if (registry.has(provider.id)) {
+    throw new Error(`provider ${provider.id} sudah terdaftar`);
+  }
+  if (provider.lang != null && typeof provider.lang !== 'string') {
+    throw new Error(`provider ${provider.id} lang tidak valid`);
+  }
+  if (provider.types != null && (!Array.isArray(provider.types) ||
+      provider.types.some((t) => typeof t !== 'string'))) {
+    throw new Error(`provider ${provider.id} types tidak valid`);
   }
   for (const fn of ['sections', 'home', 'search', 'detail', 'loadLinks']) {
     if (typeof provider[fn] !== 'function') {

@@ -82,6 +82,8 @@ function isPrivateHost(hostname) {
     host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
     host.startsWith('192.0.0.') || /^(24\d|25[0-5])\./.test(host) ||
+    /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
+    host.startsWith('2001:db8:') || /^fe[c-f][0-9a-f]:/.test(host) ||
     /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
@@ -94,7 +96,11 @@ async function assertPublicHost(hostname) {
   if (/^[\d.]+$/.test(host) || host.includes(':')) return;
   let records;
   try {
-    records = await dns.lookup(host, { all: true, verbatim: true });
+    records = await Promise.race([
+      dns.lookup(host, { all: true, verbatim: true }),
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error('dns timeout')), 5000)),
+    ]);
   } catch {
     throw new Error('host tidak ter-resolve');
   }
@@ -112,14 +118,17 @@ function guardedLookup(hostname, options, callback) {
     callback(new Error('host tidak diizinkan'));
     return;
   }
+  let settled = false;
+  const done = (...args) => { if (!settled) { settled = true; callback(...args); } };
+  setTimeout(() => done(new Error('dns timeout')), 5000).unref();
   require('dns').lookup(host, { all: true, verbatim: true }, (err, records) => {
-    if (err) { callback(err); return; }
+    if (err) { done(err); return; }
     if (!records.length || records.some((r) => isPrivateHost(r.address))) {
-      callback(new Error('host tidak diizinkan'));
+      done(new Error('host tidak diizinkan'));
       return;
     }
-    if (options && options.all) callback(null, records);
-    else callback(null, records[0].address, records[0].family);
+    if (options && options.all) done(null, records);
+    else done(null, records[0].address, records[0].family);
   });
 }
 const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
@@ -129,9 +138,37 @@ function clientIpFromXff(xff, remoteAddress) {
   const parts = String(xff || '').split(',').map((x) => x.trim()).filter(Boolean);
   return parts.length ? parts[parts.length - 1] : (remoteAddress || 'unknown');
 }
+const PUBLIC_SUFFIXES = new Set([
+  'co.id', 'ac.id', 'sch.id', 'go.id', 'mil.id', 'or.id', 'web.id', 'my.id',
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+  'co.jp', 'or.jp', 'ne.jp', 'ac.jp', 'go.jp',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'org.nz', 'net.nz', 'ac.nz', 'govt.nz',
+  'co.za', 'org.za', 'net.za', 'gov.za',
+  'com.br', 'net.br', 'org.br', 'gov.br', 'com.mx', 'org.mx', 'gob.mx',
+  'com.ar', 'net.ar', 'org.ar', 'gob.ar', 'com.tr', 'org.tr', 'gov.tr',
+  'co.kr', 'or.kr', 'ne.kr', 'ac.kr', 'go.kr',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'com.tw', 'org.tw', 'gov.tw',
+  'com.hk', 'org.hk', 'gov.hk', 'com.sg', 'org.sg', 'gov.sg',
+  'com.my', 'org.my', 'gov.my', 'co.th', 'or.th', 'ac.th', 'go.th',
+  'com.vn', 'org.vn', 'gov.vn', 'com.ph', 'org.ph', 'gov.ph',
+  'co.in', 'org.in', 'net.in', 'ac.in', 'gov.in',
+  'com.pk', 'org.pk', 'gov.pk', 'com.bd', 'org.bd', 'gov.bd',
+  'co.il', 'org.il', 'gov.il', 'com.ua', 'org.ua', 'gov.ua',
+  'github.io', 'gitlab.io', 'herokuapp.com', 'netlify.app', 'vercel.app',
+  'pages.dev', 'workers.dev', 'blogspot.com', 'wordpress.com',
+  'firebaseapp.com', 'web.app', 'appspot.com', 'azurewebsites.net',
+  's3.amazonaws.com', 'r2.cloudflarestorage.com', 'cloudfront.net',
+]);
 function registrableDomain(hostname) {
-  const parts = String(hostname || '').toLowerCase().replace(/\.+$/, '').split('.');
-  return parts.length <= 2 ? parts.join('.') : parts.slice(-2).join('.');
+  const parts = String(hostname || '').toLowerCase().replace(/\.+$/, '')
+    .split('.').filter(Boolean);
+  if (parts.length <= 2) return parts.join('.');
+  const suffix3 = parts.slice(-3).join('.');
+  const suffix2 = parts.slice(-2).join('.');
+  if (PUBLIC_SUFFIXES.has(suffix3)) return parts.slice(-4).join('.');
+  if (PUBLIC_SUFFIXES.has(suffix2)) return parts.slice(-3).join('.');
+  return suffix2;
 }
 function sanitizeUrlForLog(value) {
   try {
@@ -141,9 +178,10 @@ function sanitizeUrlForLog(value) {
   } catch { return ''; }
 }
 
-async function fetchJson(url, fetchFn) {
+async function fetchJson(url, fetchFn, deadline = Date.now() + 30000) {
   let current = url;
   for (let hop = 0; hop < 5; hop++) {
+    if (Date.now() > deadline) throw new Error('katalog timeout');
     const target = new URL(current);
     if (!/^https?:$/.test(target.protocol)) throw new Error('host tidak diizinkan');
     if (target.port && !['80', '443'].includes(target.port)) throw new Error('host tidak diizinkan');
@@ -152,7 +190,7 @@ async function fetchJson(url, fetchFn) {
     const res = await (fetchFn === fetch ? undiciFetch : fetchFn)(current, {
       headers: { 'user-agent': 'tasirin-cloudstream-web/0.1' },
       redirect: 'manual',
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(Math.max(1000, Math.min(15000, deadline - Date.now()))),
       ...(fetchFn === fetch ? { dispatcher: guardedDispatcher } : {}),
     });
     if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) {
@@ -186,9 +224,14 @@ async function fetchJson(url, fetchFn) {
 // Repository ekstensi CloudStream: repo.json -> pluginLists[] -> plugins.json[]
 async function fetchCatalog(repos, fetchFn = fetch) {
   const catalog = { repos: [], plugins: [], errors: [] };
+  const deadline = Date.now() + 30000;
   for (const repoUrl of repos.slice(0, 10)) {
+    if (Date.now() > deadline) {
+      catalog.errors.push({ url: sanitizeUrlForLog(repoUrl), error: 'katalog timeout' });
+      break;
+    }
     try {
-      const repo = await fetchJson(repoUrl, fetchFn);
+      const repo = await fetchJson(repoUrl, fetchFn, deadline);
       const repoName = cleanText(repo && repo.name, 120) || repoUrl;
       catalog.repos.push({
         name: repoName,
@@ -198,8 +241,9 @@ async function fetchCatalog(repos, fetchFn = fetch) {
       const lists = (Array.isArray(repo && repo.pluginLists) ? repo.pluginLists : []).slice(0, 20);
       for (const listUrl of lists) {
         if (!isHttpUrl(listUrl)) continue;
+        if (Date.now() > deadline) throw new Error('katalog timeout');
         try {
-          const plugins = await fetchJson(listUrl, fetchFn);
+          const plugins = await fetchJson(listUrl, fetchFn, deadline);
           if (!Array.isArray(plugins)) continue;
           for (const plugin of plugins) {
             if (catalog.plugins.length >= 500) break;
@@ -337,7 +381,7 @@ function createAppServer(options = {}) {
     return record;
   }
   function noteSources(via, sources, extra = {}) {
-    const list = (sources || []).slice(0, 50).map((x) => ({
+    const list = (sources || []).slice(0, 20).map((x) => ({
       label: cleanText(x.label, 60), codec: cleanText(x.codec, 30),
       quality: Number(x.quality) || 0, via: cleanText(x.via || via, 30),
       ext: cleanText(x.ext || String(x.url || '').toLowerCase()
@@ -381,20 +425,22 @@ function createAppServer(options = {}) {
   // mendaftarkan URL proksi / menulis log, supaya bukan proksi terbuka.
   const roomTokens = new Map();
   function issueRoomToken(room, name) {
-    const token = crypto.randomBytes(18).toString('base64url');
-    roomTokens.set(token, { room, name, expires: Date.now() + 12 * 3600 * 1000 });
-    if (roomTokens.size > 2000) {
-      for (const [k, v] of roomTokens) {
-        if (v.expires < Date.now()) roomTokens.delete(k);
-      }
-      while (roomTokens.size > 2000) roomTokens.delete(roomTokens.keys().next().value);
+    const now = Date.now();
+    for (const [k, v] of roomTokens) {
+      if (v.expires < now) roomTokens.delete(k);
     }
+    // Token aktif tidak pernah dibuang demi token baru: penuh = tolak
+    // join baru, pengguna yang sudah terhubung tidak kena 401 mendadak.
+    if (roomTokens.size >= 2000) return null;
+    const token = crypto.randomBytes(18).toString('base64url');
+    roomTokens.set(token, { room, name, expires: now + 12 * 3600 * 1000 });
     return token;
   }
   function requireRoomToken(req, res, next) {
-    const entry = roomTokens.get(String(req.headers['x-room-token'] ||
-      (req.path === '/api/poster' ? req.query.t || '' : '')));
+    const entry = roomTokens.get(String(req.headers['x-room-token'] || ''));
     if (!entry || entry.expires < Date.now()) {
+      if (entry) roomTokens.delete(String(req.headers['x-room-token'] ||
+        (req.path === '/api/poster' ? req.query.t || '' : '')));
       res.status(401).json({ error: 'gabung room dulu' });
       return;
     }
@@ -420,16 +466,16 @@ function createAppServer(options = {}) {
     });
   });
   // Browser melaporkan sumber fallback-nya supaya ikut tercatat.
-  app.post('/api/movie/sources-log', rateLimit('log', 120), requireRoomToken,
+  app.post('/api/movie/sources-log', rateLimit('sources-log', 30), requireRoomToken,
     express.json({ limit: '16kb' }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const sources = Array.isArray(body.sources) ? body.sources : [];
     noteSources('browser', sources.map((x) => ({ ...x, via: 'browser' })),
-      { diag: cleanText(body.diag, 500) });
+      { diag: cleanText(body.diag, 200) });
     res.json({ ok: true });
   });
   // Browser melaporkan hasil putar (berhasil/gagal + probe URL).
-  app.post('/api/movie/play-log', rateLimit('log', 120), requireRoomToken,
+  app.post('/api/movie/play-log', rateLimit('play-log', 30), requireRoomToken,
     express.json({ limit: '16kb' }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     logEvent('play', {
@@ -448,7 +494,7 @@ function createAppServer(options = {}) {
   let catalogCache = null;
   let catalogCacheAt = 0;
   let catalogInFlight = null;
-  app.get('/api/catalog', rateLimit('catalog', 60), async (req, res) => {
+  app.get('/api/catalog', rateLimit('catalog', 60), requireRoomToken, async (req, res) => {
     try {
       const now = Date.now();
       if (!catalogCache || now - catalogCacheAt > CATALOG_TTL_MS) {
@@ -456,8 +502,15 @@ function createAppServer(options = {}) {
           const started = Date.now();
           catalogInFlight = fetchCatalog(repos, fetchFn)
             .then((catalog) => {
-              catalogCache = catalog;
-              catalogCacheAt = Date.now();
+              // Hasil berisi error tidak disimpan: permintaan berikut
+              // mencoba lagi, bukan mengunci kegagalan 10 menit.
+              if (!catalog.errors || !catalog.errors.length) {
+                catalogCache = catalog;
+                catalogCacheAt = Date.now();
+              } else if (!catalogCache) {
+                catalogCache = catalog;
+                catalogCacheAt = 0;
+              }
               logEvent('catalog', {
                 plugins: (catalog.plugins || []).length,
                 errors: (catalog.errors || []).map((e) => cleanText(e.error, 160)),
@@ -529,11 +582,11 @@ function createAppServer(options = {}) {
     if (!provider) throw new Error('provider tidak dikenal');
     return provider;
   };
-  app.get('/api/providers', rateLimit('providers', 120), (req, res) => {
+  app.get('/api/providers', rateLimit('providers', 120), requireRoomToken, (req, res) => {
     res.json({ providers: providers.list() });
   });
   app.get(['/api/movie/client-token', '/api/provider/:provider/client-token'],
-    rateLimit('movie', 300), (req, res) => {
+    rateLimit('movie', 300), requireRoomToken, (req, res) => {
       try {
         const provider = providerOf(req);
         res.json({ token: provider.clientToken ? provider.clientToken() : '' });
@@ -542,30 +595,36 @@ function createAppServer(options = {}) {
       }
     });
   app.get(['/api/movie/sections', '/api/provider/:provider/sections'],
-    rateLimit('movie', 300), movieRoute(async (req) => ({ sections: await providerOf(req).sections() })));
-  app.get(['/api/movie/home', '/api/provider/:provider/home'], rateLimit('movie', 300), movieRoute(async (req) => {
+    rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => ({ sections: (await providerOf(req).sections() || []).slice(0, 50) })));
+  app.get(['/api/movie/home', '/api/provider/:provider/home'], rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => {
     const provider = providerOf(req);
     const section = cleanText(req.query.section, 80) || (await provider.sections())[0].key;
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     return cached(`${provider.id}:home:${section}:${page}`, 5 * 60 * 1000, async () => ({
-      items: await provider.home(section, page),
+      items: (await provider.home(section, page) || []).slice(0, 100),
     }));
   }));
-  app.get(['/api/movie/search', '/api/provider/:provider/search'], rateLimit('movie', 300), movieRoute((req) => {
+  app.get(['/api/movie/search', '/api/provider/:provider/search'], rateLimit('movie', 300), requireRoomToken, movieRoute((req) => {
     const provider = providerOf(req);
     const q = cleanText(req.query.q, 100);
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     if (!q) return { items: [] };
     return cached(`${provider.id}:search:${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
-      items: await provider.search(q, page),
+      items: (await provider.search(q, page) || []).slice(0, 100),
     }));
   }));
-  app.get(['/api/movie/detail', '/api/provider/:provider/detail'], rateLimit('movie', 300), movieRoute((req) => {
+  app.get(['/api/movie/detail', '/api/provider/:provider/detail'], rateLimit('movie', 300), requireRoomToken, movieRoute((req) => {
     const provider = providerOf(req);
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     if (!detailPath) throw new Error('detailPath kosong');
     return cached(`${provider.id}:detail:${detailPath}`, 10 * 60 * 1000,
-      () => provider.detail(detailPath));
+      async () => {
+        const detail = await provider.detail(detailPath) || {};
+        if (Array.isArray(detail.episodes)) {
+          detail.episodes = detail.episodes.slice(0, 2000);
+        }
+        return detail;
+      });
   }));
 
   // Sumber video didaftarkan server lalu diproksi, supaya header yang
@@ -575,10 +634,12 @@ function createAppServer(options = {}) {
   const streamByKey = new Map();
   function registerStream(url, headers) {
     const safeHeaders = {};
-    for (const [name, value] of Object.entries(headers || {})) {
-      if (!/^(host|content-length|connection|transfer-encoding)$/i.test(name)) {
-        safeHeaders[name] = String(value).slice(0, 2000);
-      }
+    for (const [name, value] of Object.entries(headers || {}).slice(0, 20)) {
+      if (!/^[a-z0-9-]{1,64}$/i.test(name) ||
+          /^(host|content-length|connection|transfer-encoding|cookie2?|set-cookie)$/i.test(name) &&
+          name.toLowerCase() !== 'cookie') continue;
+      const cleanValue = String(value).replace(/[\r\n]/g, '').slice(0, 2000);
+      if (cleanValue) safeHeaders[name] = cleanValue;
     }
     const key = crypto.createHash('sha256')
       .update(String(url)).update(JSON.stringify(safeHeaders)).digest('hex');
@@ -587,6 +648,9 @@ function createAppServer(options = {}) {
     if (existing && existing.expires > Date.now()) {
       existing.lastUsed = Date.now();
       existing.expires = Date.now() + 6 * 3600 * 1000;
+      // Pindah ke ujung Map = urutan LRU tanpa sort.
+      streamRegistry.delete(existingId);
+      streamRegistry.set(existingId, existing);
       return `/api/stream/${existingId}`;
     }
     const id = crypto.randomBytes(12).toString('base64url');
@@ -600,13 +664,15 @@ function createAppServer(options = {}) {
           if (streamByKey.get(value.key) === k) streamByKey.delete(value.key);
         }
       }
-      // Buang yang paling lama tidak dipakai, bukan yang baru diputar.
-      const byLastUsed = [...streamRegistry.entries()]
-        .sort((a, b) => (a[1].lastUsed || 0) - (b[1].lastUsed || 0));
-      for (const [k, value] of byLastUsed) {
-        if (streamRegistry.size <= 2000) break;
+      // Urutan Map = LRU (registrasi/pemakaian memindah ke ujung),
+      // jadi eviction cukup ambil dari depan, tanpa sort tiap kali.
+      while (streamRegistry.size > 2000) {
+        const k = streamRegistry.keys().next().value;
+        const value = streamRegistry.get(k);
         streamRegistry.delete(k);
-        if (streamByKey.get(value.key) === k) streamByKey.delete(value.key);
+        if (value && streamByKey.get(value.key) === k) {
+          streamByKey.delete(value.key);
+        }
       }
     }
     return `/api/stream/${id}`;
@@ -692,41 +758,82 @@ function createAppServer(options = {}) {
   // Poster juga lewat proksi server (token room via query karena <img>
   // tidak bisa mengirim header). Hanya gambar, maks 5 MB.
   const posterCache = new Map();
+  let posterCacheBytes = 0;
+  let activePosters = 0;
+  const POSTER_MAX_BYTES = 3 * 1024 * 1024;
+  const POSTER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
   app.get('/api/poster', rateLimit('poster', 600), requireRoomToken,
     async (req, res) => {
       const url = String(req.query.u || '');
       const cachedPoster = posterCache.get(url);
       if (cachedPoster && Date.now() - cachedPoster.at < 86400000) {
+        posterCache.delete(url);
+        posterCache.set(url, cachedPoster);
         res.set('content-type', cachedPoster.type);
         res.set('cache-control', 'private, max-age=86400');
         return res.send(cachedPoster.buf);
+      }
+      if (cachedPoster) {
+        posterCacheBytes -= cachedPoster.buf.length;
+        posterCache.delete(url);
       }
       if (!isHttpUrl(url) || url.length > 2000 ||
           isPrivateHost(hostOf(url))) {
         return res.status(400).json({ error: 'poster tidak valid' });
       }
+      if (activePosters >= 32) {
+        return res.status(429).json({ error: 'poster sibuk, tunggu sebentar' });
+      }
+      activePosters++;
       try {
         const { res: upstream } = await fetchPublic(url, {
-          headers: { 'user-agent': 'Mozilla/5.0', accept: 'image/*' },
+          headers: { 'user-agent': 'Mozilla/5.0',
+            accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
         });
-        const type = upstream.headers.get('content-type') || '';
-        if (!upstream.ok || !/^image\//i.test(type)) {
+        const type = (upstream.headers.get('content-type') || '')
+          .split(';')[0].trim().toLowerCase();
+        const declared = Number(upstream.headers.get('content-length')) || 0;
+        if (!upstream.ok || !/^image\/(png|jpeg|webp|gif|avif)$/.test(type) ||
+            declared > POSTER_MAX_BYTES || !upstream.body) {
           if (upstream.body) upstream.body.cancel().catch(() => {});
           return res.status(502).json({ error: 'poster gagal' });
         }
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        if (buf.length > 5 * 1024 * 1024) {
-          return res.status(502).json({ error: 'poster terlalu besar' });
+        // Baca streaming dengan cap + idle timeout: body raksasa/lambat
+        // diputus di tengah, tidak ditampung dulu baru ditolak.
+        const reader = upstream.body.getReader();
+        req.once('close', () => reader.cancel().catch(() => {}));
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await readChunkIdle(reader, 10000);
+          if (done) break;
+          total += value.length;
+          if (total > POSTER_MAX_BYTES) {
+            await reader.cancel().catch(() => {});
+            return res.status(502).json({ error: 'poster terlalu besar' });
+          }
+          chunks.push(Buffer.from(value));
         }
+        const buf = Buffer.concat(chunks);
         posterCache.set(url, { type, buf, at: Date.now() });
-        while (posterCache.size > 300) {
-          posterCache.delete(posterCache.keys().next().value);
+        posterCacheBytes += buf.length;
+        while (posterCache.size > 300 ||
+               posterCacheBytes > POSTER_CACHE_MAX_BYTES) {
+          const oldestKey = posterCache.keys().next().value;
+          const oldest = posterCache.get(oldestKey);
+          posterCache.delete(oldestKey);
+          if (oldest) posterCacheBytes -= oldest.buf.length;
         }
         res.set('content-type', type);
         res.set('cache-control', 'private, max-age=86400');
         return res.send(buf);
       } catch {
-        return res.status(502).json({ error: 'poster gagal' });
+        if (!res.headersSent) {
+          return res.status(502).json({ error: 'poster gagal' });
+        }
+        return undefined;
+      } finally {
+        activePosters--;
       }
     });
   app.get(['/api/movie/sources', '/api/provider/:provider/sources'],
@@ -746,16 +853,24 @@ function createAppServer(options = {}) {
     const captions = Array.isArray(sources) ? [] : (sources.captions || []);
     noteSources('server', sourceList, { id, detailPath, se, ep, cached: fromCache, fresh });
     return {
-      captions,
+      captions: (Array.isArray(captions) ? captions : []).slice(0, 20)
+        .filter((c) => c && isHttpUrl(c.url) && !isPrivateHost(hostOf(c.url)))
+        .map((c) => ({ lang: cleanText(c.lang, 40), url: String(c.url).slice(0, 2000) })),
       sources: sourceList
-        .filter((s) => s && isHttpUrl(s.url) && !isPrivateHost(hostOf(s.url)))
+        .filter((s) => {
+          if (!s || !isHttpUrl(s.url) || isPrivateHost(hostOf(s.url))) return false;
+          let parsed;
+          try { parsed = new URL(s.url); } catch { return false; }
+          if (parsed.port && !['80', '443'].includes(parsed.port)) return false;
+          return proxyHostAllowed(hostOf(s.url));
+        })
         .slice(0, 30).map((s) => {
         const kind = sourceKind(s);
         return {
-          label: s.label,
-          quality: s.quality,
+          label: cleanText(s.label, 60),
+          quality: Math.max(0, parseInt(s.quality, 10) || 0),
           codec: s.codec,
-          via: s.via || 'mobile',
+          via: cleanText(s.via, 30) || 'mobile',
           kind,
           // Semua lewat proksi server; directUrl tidak lagi dikirim.
           url: registerStream(s.url, s.headers),
@@ -834,7 +949,12 @@ function createAppServer(options = {}) {
       } catch { entry = null; }
     }
     const range = String(req.headers.range || '').slice(0, 100);
-    if (registered) registered.lastUsed = Date.now();
+    if (registered && entry && registered.expires > Date.now()) {
+      registered.lastUsed = Date.now();
+      registered.expires = Date.now() + 6 * 3600 * 1000;
+      streamRegistry.delete(req.params.id);
+      streamRegistry.set(req.params.id, registered);
+    }
     if (!entry || entry.expires < Date.now()) {
       const now404 = Date.now();
       const ip404 = req.ip || 'unknown';
@@ -991,7 +1111,7 @@ function createAppServer(options = {}) {
             } catch { return m; }
           });
         }
-        if (++segmentCount > 1000) return line;
+        if (++segmentCount > 500) return line;
         try {
           const target = new URL(trimmed, entry.url).href;
           if (!isHttpUrl(target) || isPrivateHost(hostOf(target))) return line;
@@ -1059,6 +1179,22 @@ function createAppServer(options = {}) {
   };
   app.get('/api/stream/:id', streamHandler);
   app.get('/api/stream/:id/*', streamHandler);
+
+  app.use((err, req, res, next) => {
+    if (res.headersSent) { next(err); return; }
+    if (err && (err.type === 'entity.parse.failed' ||
+        err instanceof SyntaxError)) {
+      res.status(400).json({ error: 'JSON tidak valid' });
+      return;
+    }
+    if (err && err.type === 'entity.too.large') {
+      res.status(413).json({ error: 'body terlalu besar' });
+      return;
+    }
+    logEvent('http-error', { path: req.path,
+      error: cleanText(err && err.message || err, 200) });
+    res.status(500).json({ error: 'server error' });
+  });
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
@@ -1161,6 +1297,10 @@ function createAppServer(options = {}) {
         }
         const id = crypto.randomBytes(9).toString('base64url');
         const roomToken = issueRoomToken(code, name);
+        if (!roomToken) {
+          ws.send(JSON.stringify({ type: 'error', error: 'Server penuh, coba lagi nanti.' }));
+          return;
+        }
         joined = { room, id, name, roomToken };
         room.members.set(id, { ws, name });
         if (!room.hostId) room.hostId = id;
@@ -1247,7 +1387,11 @@ function createAppServer(options = {}) {
               proxyPath = parsed.pathname;
             }
           } catch { /* ditolak di bawah */ }
-          if (!proxyPath) return;
+          const streamId = proxyPath.split('/').pop();
+          const registeredStream = streamId && streamRegistry.get(streamId);
+          if (!proxyPath || !registeredStream ||
+              registeredStream.expires < Date.now()) return;
+          registeredStream.expires = Date.now() + 6 * 3600 * 1000;
           state.url = proxyPath;
           state.title = cleanText(msg.title, 200);
           state.meta = msg.meta && typeof msg.meta === 'object' ? {
@@ -1332,6 +1476,37 @@ function createAppServer(options = {}) {
     });
   });
 
+  const cleanup = setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of roomTokens) {
+      if (v.expires < now) roomTokens.delete(k);
+    }
+    for (const [k, v] of streamRegistry) {
+      if (v.expires < now) {
+        streamRegistry.delete(k);
+        if (streamByKey.get(v.key) === k) streamByKey.delete(v.key);
+      }
+    }
+    for (const [k, v] of posterCache) {
+      if (now - v.at > 86400000) {
+        posterCacheBytes -= v.buf.length;
+        posterCache.delete(k);
+      }
+    }
+    for (const [k, v] of movieCache) {
+      if (now - v.at > 10 * 60 * 1000) movieCache.delete(k);
+    }
+    for (const [k, v] of rateHits) {
+      if (!v.length || now - v[v.length - 1] > 60000) rateHits.delete(k);
+    }
+    for (const [k, v] of joinHits) {
+      if (!v.length || now - v[v.length - 1] > 60000) joinHits.delete(k);
+    }
+    for (const [k, until] of cdnCooldownUntil) {
+      if (until < now) cdnCooldownUntil.delete(k);
+    }
+  }, 10 * 60 * 1000);
+  cleanup.unref();
   const heartbeat = setInterval(() => {
     for (const client of wss.clients) {
       if (!client.isAlive) { client.terminate(); continue; }
@@ -1340,7 +1515,7 @@ function createAppServer(options = {}) {
     }
   }, 30000);
   heartbeat.unref();
-  wss.on('close', () => clearInterval(heartbeat));
+  wss.on('close', () => { clearInterval(heartbeat); clearInterval(cleanup); });
 
   return { app, server, wss, rooms };
 }

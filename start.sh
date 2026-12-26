@@ -6,9 +6,15 @@ cd /tmp
 # yang terikat IP tetap cocok buat 2 orang. WARP hanya jalan bila
 # operator eksplisit mengisi WARP_PROXY ke proxy lokal container ini.
 case "$WARP_PROXY" in
-  *127.0.0.1:25345*|*localhost:25345*) ;;
+  http://127.0.0.1:25345|http://localhost:25345)
+    # Normalisasi supaya server memakai alamat persis ini.
+    WARP_PROXY=http://127.0.0.1:25345
+    export WARP_PROXY
+    ;;
   *)
     echo "WARP mati (sengaja, IP server sama buat semua penonton)"
+    # Nilai lain (termasuk proxy eksternal operator) diteruskan apa
+    # adanya ke server; wgcf/wireproxy lokal tidak dijalankan.
     cd /app
     exec node server.js
     ;;
@@ -32,18 +38,14 @@ if timeout 15 wgcf register --accept-tos >/dev/null 2>&1 && timeout 15 wgcf gene
     echo "WARP proxy jalan (opt-in operator)"
   else
     echo "WARP belum siap, jalan langsung"
-    cat /tmp/wireproxy.log || true
+    # Log wireproxy dibatasi: jangan cetak utuh (bisa memuat data koneksi).
+    tail -n 20 /tmp/wireproxy.log 2>/dev/null | cut -c1-200 || true
     kill "$WARP_PID" 2>/dev/null || true
-    # Proxy lokal yang mati jangan dipakai; proxy eksternal operator tetap.
-    case "$WARP_PROXY" in
-      *127.0.0.1:25345*|*localhost:25345*) unset WARP_PROXY ;;
-    esac
+    unset WARP_PROXY
   fi
 else
   echo "WARP gagal daftar, jalan langsung"
-  case "$WARP_PROXY" in
-    *127.0.0.1:25345*|*localhost:25345*) unset WARP_PROXY ;;
-  esac
+  unset WARP_PROXY
 fi
 cd /app
 exec node server.js
