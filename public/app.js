@@ -1283,8 +1283,9 @@ const THUMB_PROVIDERS = new Set(['xvideos', 'xnxx', 'pornhub', 'redtube',
 // provider yang ditambah sesudah aset klien ini dimuat (daftar provider
 // datang dari API, jadi klien lama bisa melihat provider baru yang
 // belum ada di THUMB_PROVIDERS dan dulu jatuh ke poster tegak).
-const isThumbProvider = (id) => THUMB_PROVIDERS.has(id) ||
-  Boolean(window.__adultProviderIds && window.__adultProviderIds.has(id));
+// Semua sumber memakai layout poster tegak ala MovieBox (2:3),
+// termasuk provider 18+; tidak ada lagi thumbnail lebar ala YouTube.
+const isThumbProvider = () => false;
 const ADULT_SECTIONS = [
   ['adult:9', '🔞 Midnight'], ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
   ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],
