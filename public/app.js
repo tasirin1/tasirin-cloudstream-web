@@ -2199,6 +2199,37 @@ $('fullscreen').addEventListener('click', () => {
 // Mesin decode tetap browser + hls.js/dash.js lokal; yang buatan sendiri
 // adalah kontrolnya, supaya sama di semua browser dan chat bisa lewat.
 let danmakuOn = localStore.get('danmaku') !== 'off';
+// Ikon SVG bersih ala YouTube (bukan emoji, sama di semua browser).
+const ICON = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zM20 6v12L9.5 12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2zM4 6v12l10.5-6z"/></svg>',
+  vol: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>',
+  full: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V4a1 1 0 0 1 1-1z"/></svg>',
+};
+$('player-back').innerHTML = ICON.prev;
+$('player-fwd').innerHTML = ICON.next;
+$('player-next').innerHTML = ICON.next;
+$('player-full').innerHTML = ICON.full;
+$('player-danmaku').innerHTML = ICON.chat;
+// Judul di gradien atas mengikuti teks now-playing di bawah player.
+const syncPlayerTitle = () => {
+  const t = $('now-playing').textContent
+    .replace(/^(Diputar buat room|Memuat)\s*/, '').replace(/\.\.\.$/, '');
+  $('player-title').textContent = t;
+};
+new MutationObserver(syncPlayerTitle).observe($('now-playing'),
+  { childList: true, characterData: true, subtree: true });
+syncPlayerTitle();
+// Volume persisten; penonton boleh atur suara sendiri (tidak ikut sync).
+const savedVolume = Number(localStore.get('volume'));
+if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
+  player.volume = savedVolume;
+}
+player.muted = localStore.get('muted') === 'on';
 let controlsTimer = null;
 const fmtTime = (sec) => {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -2236,7 +2267,15 @@ function showControls() {
 }
 function refreshPlayerUi() {
   const playing = !player.paused && !player.ended;
-  $('player-big-play').textContent = playing ? '❚❚' : '▶';
+  $('player-big-play').innerHTML = playing ? ICON.pause : ICON.play;
+  $('player-play').innerHTML = playing ? ICON.pause : ICON.play;
+  const muted = player.muted || player.volume === 0;
+  $('player-mute').innerHTML = muted ? ICON.mute : ICON.vol;
+  if (document.activeElement !== $('player-volume')) {
+    $('player-volume').value = String(Math.round(player.volume * 100));
+  }
+  $('player-volume').style.setProperty('--vol-pct',
+    `${Math.round(player.volume * 100)}%`);
   $('player-time').textContent =
     `${fmtTime(player.currentTime)} / ${fmtTime(player.duration)}`;
   if (player.duration &&
@@ -2244,6 +2283,22 @@ function refreshPlayerUi() {
     $('player-seek').value = String(Math.round(
       (player.currentTime / player.duration) * 1000));
   }
+  // Seek merah ala YouTube + bagian ter-buffer abu terang.
+  const seekEl = $('player-seek');
+  const pct = player.duration
+    ? Math.min(100, (player.currentTime / player.duration) * 100) : 0;
+  let bufferedPct = pct;
+  try {
+    for (let i = 0; i < player.buffered.length; i++) {
+      if (player.buffered.start(i) <= player.currentTime + 0.5) {
+        bufferedPct = Math.max(bufferedPct,
+          (player.buffered.end(i) / player.duration) * 100);
+      }
+    }
+  } catch { /* buffered belum siap */ }
+  seekEl.style.setProperty('--seek-pct', `${pct}%`);
+  seekEl.style.setProperty('--buffered-pct',
+    `${Math.min(100, bufferedPct)}%`);
   $('player-danmaku').classList.toggle('off', !danmakuOn);
   $('danmaku').style.display = danmakuOn ? '' : 'none';
 }
@@ -2266,6 +2321,20 @@ function seekBy(delta) {
     Math.max(0, (player.currentTime || 0) + delta));
 }
 $('player-big-play').addEventListener('click', togglePlay);
+$('player-play').addEventListener('click', togglePlay);
+$('player-mute').addEventListener('click', () => {
+  player.muted = !player.muted;
+  if (!player.muted && player.volume === 0) player.volume = 0.5;
+  localStore.set('muted', player.muted ? 'on' : 'off');
+  refreshPlayerUi();
+});
+$('player-volume').addEventListener('input', () => {
+  player.volume = Number($('player-volume').value) / 100;
+  player.muted = player.volume === 0;
+  localStore.set('volume', String(player.volume));
+  localStore.set('muted', player.muted ? 'on' : 'off');
+  refreshPlayerUi();
+});
 function episodeStep(delta) {
   showControls();
   if (!canControl()) return;
@@ -2284,6 +2353,7 @@ function episodeStep(delta) {
 }
 $('player-back').addEventListener('click', () => episodeStep(-1));
 $('player-fwd').addEventListener('click', () => episodeStep(1));
+$('player-next').addEventListener('click', () => episodeStep(1));
 $('player-cc').addEventListener('click', () => {
   const sel = $('subtitle-select');
   if (sel.value) {
@@ -2314,7 +2384,14 @@ player.addEventListener('click', (e) => {
     tapTimer = null;
     lastTapAt = 0;
     const rect = player.getBoundingClientRect();
-    seekBy(e.clientX < rect.left + rect.width / 2 ? -10 : 10);
+    const back = e.clientX < rect.left + rect.width / 2;
+    seekBy(back ? -10 : 10);
+    // Kilas -10/+10 detik di sisi yang diketuk, ala YouTube.
+    const flash = $('player-seek-flash');
+    flash.textContent = back ? '−10 detik' : '+10 detik';
+    flash.className = back ? 'flash-left' : 'flash-right';
+    clearTimeout(flash._timer);
+    flash._timer = setTimeout(() => flash.classList.add('hidden'), 550);
     return;
   }
   lastTapAt = now;

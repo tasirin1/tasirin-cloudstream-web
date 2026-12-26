@@ -417,7 +417,7 @@ test('bagian atas beranda rapi dan ringkas', () => {
 
 test('kontrol player ramping, tidak lebay', () => {
   const html = require('fs').readFileSync('public/index.html', 'utf8');
-  for (const id of ['player-mute', 'player-volume', 'player-pip',
+  for (const id of ['player-pip',
     'player-chat', 'player-chat-form']) {
     assert.ok(!html.includes(`id="${id}"`), `${id} masih ada`);
   }
@@ -435,7 +435,16 @@ test('player ala YouTube full-bleed tanpa bezel', () => {
   assert.match(css, /\.player-wrap\{border-radius:0/);
   const html = fs.readFileSync('public/index.html', 'utf8');
   assert.ok(html.includes('id="player-cc"'));
-  assert.ok(!html.includes('id="player-play"'));
+  // Bar bawah ala YouTube: play, volume, judul atas, ikon SVG.
+  for (const id of ['player-play', 'player-next', 'player-mute',
+    'player-volume', 'player-title', 'player-seek-flash']) {
+    assert.ok(html.includes(`id="${id}"`), `${id} hilang`);
+  }
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /const ICON = \{/);
+  assert.match(app, /--seek-pct/);
+  assert.match(app, /--buffered-pct/);
+  assert.match(css, /Player ala YouTube v2/);
 });
 
 test('mp4 browser yang pasti 428 disembunyikan', () => {
