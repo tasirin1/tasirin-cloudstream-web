@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const dns = require('dns');
 const { AsyncLocalStorage } = require('async_hooks');
-const { Agent, fetch: undiciFetch } = require('undici');
+const { Agent, ProxyAgent, fetch: undiciFetch } = require('undici');
 
 // --- Keamanan fetch upstream: hanya https host publik port standar,
 // DNS dipaku saat koneksi (anti rebinding), body dibatasi.
@@ -141,6 +141,11 @@ function guardedLookup(hostname, options, callback) {
   });
 }
 const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
+// WARP opt-in pemilik: API MovieBox keluar lewat proxy lokal supaya
+// IP-nya bukan datacenter. Host tetap divalidasi allowlist +
+// assertPublicHttps sebelum request; proxy hanya jalur keluar.
+const warpDispatcher = process.env.WARP_PROXY
+  ? new ProxyAgent(process.env.WARP_PROXY) : null;
 // fetchGuarded hanya untuk API MovieBox/player: redirect (dan URL
 // awal) ke host publik lain ditolak per hop, bukan diikuti sebagai
 // proksi terbuka dengan header yang sudah disaring.
@@ -174,7 +179,7 @@ async function fetchGuarded(url, options = {}) {
     const res = await undiciFetch(current, {
       ...options, method, body, headers, redirect: 'manual',
       signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
-      dispatcher: guardedDispatcher,
+      dispatcher: warpDispatcher || guardedDispatcher,
     });
     if (![301, 302, 303, 307, 308].includes(res.status) ||
         !res.headers.get('location')) return res;
