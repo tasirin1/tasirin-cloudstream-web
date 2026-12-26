@@ -77,8 +77,8 @@ window.MovieBoxClient = (() => {
         Accept: 'application/json',
         'Content-Type': 'application/json',
         'X-Request-Lang': 'id',
-        'X-Client-Info': JSON.stringify({ timezone: 'Asia/Jakarta' }),
-        'X-No-High-Risk-Restrict': '0',
+        'X-Client-Info': JSON.stringify({ timezone: 'Asia/Kolkata' }),
+        'X-No-High-Risk-Restrict': '1',
         ...(bearer
           ? { Authorization: `Bearer ${bearer}` }
           : { 'X-Client-Token': await clientToken(ctx) }),
