@@ -524,3 +524,7 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 .movie-card.thumb-card .meta{padding:.5rem .1rem 0}
 .movie-card.thumb-card h3{font-size:.9rem;line-height:1.3;min-height:0}
 .movie-card.thumb-card p{font-size:.76rem}
+
+/* XVideos langsung putar: pilihan sumber/resolusi di player saja. */
+#player-sources{margin:.35rem .8rem .6rem}
+#player-sources button.active{background:#2f6b4a;border-color:#57b47e;color:#fff;font-weight:700}

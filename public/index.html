@@ -6,7 +6,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin Streaming</title>
-<link rel="stylesheet" href="/style.css?v=0.20.67">
+<link rel="stylesheet" href="/style.css?v=0.20.68">
 <style>
 .layout,.stage,#browse-view,#detail-view,#history-view,#catalog-view,.sections,.menu,#movie-grid,#history-grid{min-width:0!important;max-width:100%!important}
 #movie-grid,#history-grid{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:.45rem}
@@ -81,6 +81,7 @@
           </div>
         </div>
         <p id="now-playing" class="muted"></p>
+        <div id="player-sources" class="sources player-sources hidden" aria-label="Pilihan sumber dan resolusi"></div>
         <div class="row"><label class="muted" for="subtitle-select">Subtitle</label>
         <select id="subtitle-select"><option value="">Mati</option></select></div>
         <div class="row">
@@ -129,8 +130,8 @@
 
 <script defer src="/vendor/hls.min.js" integrity="sha384-9v3HcdYrO3D+OPDTjZ40RXocgE4GtXVCd3/mCS62JsM93JXgI1afJVuwjFvsu6ni" crossorigin="anonymous"></script>
 <script defer src="/vendor/dash.all.min.js" integrity="sha384-fl7i8WZxcPlF9b1503+Gm+izr/2hpilydj0i/DlQTIafROZ1NP4rAWjyl6p3s1ev" crossorigin="anonymous"></script>
-<script src="/provider-registry.js?v=0.20.67"></script>
-<script src="/moviebox-client.js?v=0.20.67"></script>
-<script src="/app.js?v=0.20.67"></script>
+<script src="/provider-registry.js?v=0.20.68"></script>
+<script src="/moviebox-client.js?v=0.20.68"></script>
+<script src="/app.js?v=0.20.68"></script>
 </body>
 </html>

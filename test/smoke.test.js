@@ -506,3 +506,29 @@ test('katalog xvideos thumbnail 16:9 ala YouTube, lain tetap poster', () => {
   // Poster tegak katalog lain tidak berubah.
   assert.match(css, /\.movie-card img \{ aspect-ratio: 2\/3; object-fit: cover;/);
 });
+
+test('xvideos klik thumbnail langsung putar, resolusi di player saja', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  const css = fs.readFileSync('public/style.css', 'utf8');
+  // Hanya kartu thumbnail XVideos yang direct; provider lain detail dulu.
+  assert.match(app, /openDetail\(marked, isThumb\)/);
+  assert.match(app, /async function openDetail\(item, directPlay = false\)/);
+  assert.match(app, /const direct = directPlay && providerId === 'xvideos'/);
+  // Direct tetap di katalog + player tampil, tanpa halaman detail.
+  assert.match(app, /if \(direct\) \{\s*\/\/ Tetap di katalog/);
+  assert.match(app, /showView\('browse'\);\s*\$\('player-box'\)\.classList\.remove\('hidden'\)/);
+  // Sumber terbaik otomatis: terurut HLS (m3u8) sebelum MP4, autoPlay.
+  assert.match(app, /extOf\(s\) === 'm3u8' \? 1 : 2/);
+  assert.match(app, /if \(direct\) \{\s*\/\/ Sumber sudah terurut HLS dulu[^\n]*\n\s*loadSources\(0, 0, '', true\);/);
+  // Tombol sumber/resolusi ada di player, aktif ditandai, ganti
+  // resolusi mempertahankan posisi + status jeda.
+  assert.ok(html.includes('id="player-sources"'));
+  assert.match(app, /const sourceBox = direct \? \$\('player-sources'\)/);
+  assert.match(app, /attempt\(index, player\.currentTime \|\| 0, player\.paused\)/);
+  assert.match(app, /btn\.classList\.toggle\('active', i === index\)/);
+  assert.match(css, /#player-sources button\.active/);
+  // Berhenti / film host baru membersihkan tombol lokal lama.
+  assert.match(app, /clearPlayerSources\(\);\s*\$\('player-box'\)\.classList\.add\('hidden'\)/);
+});

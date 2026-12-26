@@ -646,6 +646,12 @@ function selectedCaption() {
   return opt && opt.value ? { lang: opt.textContent, url: opt.value } : null;
 }
 
+function clearPlayerSources() {
+  const box = $('player-sources');
+  if (!box) return;
+  box.innerHTML = '';
+  box.classList.add('hidden');
+}
 let lastRemoteState = null;
 let currentStateKey = '';
 let failedStateKey = '';
@@ -677,6 +683,7 @@ async function applyState(state, action = '') {
     resumeArmedKey = '';
     lastRemoteState = null;
     document.body.classList.remove('playing');
+    clearPlayerSources();
     $('player-box').classList.add('hidden');
     return;
   }
@@ -708,6 +715,7 @@ async function applyState(state, action = '') {
     return;
   }
   amHost = false;
+  clearPlayerSources(); // penonton ikut sumber host, bukan tombol lokal lama
   currentAdult = Boolean(state.meta && state.meta.adult);
   resumeKey = ''; resumeArmedKey = ''; // film host bukan resume penonton
   if (attemptCleanup) attemptCleanup();
@@ -1101,13 +1109,22 @@ function movieCard(item, adult = false) {
     card.append(img, meta);
   }
   const marked = { ...item, adult: Boolean(item.adult || adult) };
-  card.addEventListener('click', () => openDetail(marked));
+  card.addEventListener('click', () => openDetail(marked, isThumb));
   return card;
 }
 
-async function openDetail(item) {
+async function openDetail(item, directPlay = false) {
   const providerId = item.provider || activeProviderId;
+  // XVideos: klik thumbnail langsung putar, tanpa halaman detail/
+  // pilih sumber dulu. Provider lain alurnya tidak berubah.
+  const direct = directPlay && providerId === 'xvideos';
   const isAdult = Boolean(item.adult || adultMode);
+  if (direct && !amHost && hostId && hostId !== myId) {
+    $('now-playing').textContent =
+      'Kamu penonton dan host masih di room: yang ganti film host ya.';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
   const seq = ++detailSeq;
   sourcesSeq++; // sumber/subtitle detail lama tidak menimpa yang baru
   const oldClient = window.Providers && window.Providers.get(providerId);
@@ -1116,26 +1133,39 @@ async function openDetail(item) {
   subtitleSel.innerHTML = '<option value="">Mati</option>';
   subtitleSel.value = '';
   delete subtitleSel.dataset.prev;
-  showView('detail');
-  window.scrollTo({ top: 0, behavior: 'smooth' });
   const body = $('detail-body');
-  clearObserved(body); // observer img detail lama dibersihkan dulu
-  body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
   let detail;
-  try {
-    detail = await apiFetch(
-      `${providerApi(providerId)}/detail?detailPath=${encodeURIComponent(item.detailPath)}${isAdult ? '&adult=1' : ''}`)
-      .then((r) => r.json());
-    if (seq !== detailSeq) return;
-    if (detail.error) throw new Error(detail.error);
-  } catch (err) {
-    if (seq !== detailSeq) return;
-    clearObserved(body);
-    body.textContent = `Detail gagal dimuat: ${err.message}`;
-    return;
+  if (direct) {
+    // Tetap di katalog, player di atas langsung memuat sumber terbaik.
+    showView('browse');
+    $('player-box').classList.remove('hidden');
+    $('now-playing').textContent = `Memuat ${item.title}...`;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    detail = { id: item.id, title: item.title, poster: item.poster,
+      year: '', type: 'movie', rating: '', description: '',
+      genre: '🔞 18+', country: '', adult: true, provider: providerId,
+      detailPath: item.detailPath, episodes: [] };
+  } else {
+    showView('detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    clearObserved(body); // observer img detail lama dibersihkan dulu
+    body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
+    try {
+      detail = await apiFetch(
+        `${providerApi(providerId)}/detail?detailPath=${encodeURIComponent(item.detailPath)}${isAdult ? '&adult=1' : ''}`)
+        .then((r) => r.json());
+      if (seq !== detailSeq) return;
+      if (detail.error) throw new Error(detail.error);
+    } catch (err) {
+      if (seq !== detailSeq) return;
+      clearObserved(body);
+      body.textContent = `Detail gagal dimuat: ${err.message}`;
+      return;
+    }
   }
   detail.adult = isAdult;
-  clearObserved(body);
+  if (!direct) clearObserved(body);
+  if (!direct) {
   const head = document.createElement('div');
   head.className = 'detail-head';
   const img = document.createElement('img');
@@ -1153,10 +1183,18 @@ async function openDetail(item) {
   info.append(title, sub, desc);
   head.append(img, info);
   body.appendChild(head);
+  }
 
-  const sourceBox = document.createElement('div');
-  sourceBox.innerHTML = '<p class="muted">Pilih episode di bawah, sumber putarnya muncul di sini.</p>';
-  body.appendChild(sourceBox);
+  // Direct XVideos: tombol sumber/resolusi tinggal di player.
+  const sourceBox = direct ? $('player-sources')
+    : document.createElement('div');
+  if (direct) {
+    sourceBox.classList.remove('hidden');
+    sourceBox.innerHTML = '';
+  } else {
+    sourceBox.innerHTML = '<p class="muted">Pilih episode di bawah, sumber putarnya muncul di sini.</p>';
+    body.appendChild(sourceBox);
+  }
   const loadSources = async (se, ep, label, autoPlay = false) => {
     cancelAutoNext();
     episodeContext = { detail, se, ep, loadSources };
@@ -1166,7 +1204,8 @@ async function openDetail(item) {
     sel0.value = '';
     delete sel0.dataset.prev;
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
-    sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (direct) sourceBox.classList.remove('hidden');
+    else sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
       const client = window.Providers && window.Providers.get(providerId);
       const data = client
@@ -1179,6 +1218,8 @@ async function openDetail(item) {
       sourceBox.innerHTML = '';
       if (!Array.isArray(data.sources) || !data.sources.length) {
         sourceBox.innerHTML = '<p class="error">Sumber putar nggak ketemu buat episode ini.</p>';
+        if (direct) $('now-playing').textContent =
+          'Sumber putar nggak ketemu buat judul ini.';
         const diagClient = window.Providers &&
           window.Providers.get(providerId);
         if (diagClient && diagClient.lastDiag) {
@@ -1235,7 +1276,8 @@ async function openDetail(item) {
       heading.textContent = `▶ Sumber putar ${label}`;
       const list = document.createElement('div');
       list.className = 'sources';
-      const attempt = async (index) => {
+      const sourceButtons = [];
+      const attempt = async (index, startAt = 0, wasPaused = false) => {
         cancelAutoNext();
         if (!amHost && hostId && hostId !== myId) {
           $('now-playing').textContent =
@@ -1244,6 +1286,8 @@ async function openDetail(item) {
           return;
         }
         const seq = ++applySeq;
+        sourceButtons.forEach((btn, i) =>
+          btn.classList.toggle('active', i === index));
         if (attemptCleanup) attemptCleanup();
         let source = data.sources[index];
         if (source && source.proxyPending &&
@@ -1271,15 +1315,19 @@ async function openDetail(item) {
           return;
         }
         currentAdult = isAdult;
+        if (!direct) clearPlayerSources();
         resumeKey = `resume:${providerId}:${detail.detailPath}:${se}:${ep}`;
         resumeArmedKey = ''; // aktif lagi hanya sesudah metadata siap
-        const resumeAt = isAdult ? 0 : Number(localStore.get(resumeKey)) || 0;
+        // Ganti resolusi di player: lanjut dari posisi yang sama.
+        const resumeAt = startAt > 0 ? startAt
+          : isAdult ? 0 : Number(localStore.get(resumeKey)) || 0;
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
         currentUrl = null;
         loadVideo(url, source.ext || '');
         applyCaption(selectedCaption());
-        player.play().catch(() => {});
+        if (wasPaused) player.pause();
+        else player.play().catch(() => {});
         currentTitle = `${detail.title} ${label} [${source.label}]`;
         currentStateKey = [detail.id, detail.detailPath, se, ep,
           source.label, source.quality, source.via].join('|');
@@ -1327,9 +1375,11 @@ async function openDetail(item) {
             poster: detail.poster, year: detail.year, type: detail.type,
             rating: detail.rating, detailPath: detail.detailPath,
             provider: providerId });
-          if (resumeAt > 10 && player.duration && resumeAt < player.duration - 30) {
+          const seekLimit = startAt > 0 ? 2 : 30;
+          if (resumeAt > 1 && player.duration &&
+              resumeAt < player.duration - seekLimit) {
             player.currentTime = resumeAt;
-            $('now-playing').textContent =
+            if (!direct) $('now-playing').textContent =
               `Dilanjut dari ${Math.floor(resumeAt / 60)}:${String(resumeAt % 60).padStart(2, '0')} — ${currentTitle}`;
           }
           reportPlay(true);
@@ -1389,10 +1439,14 @@ async function openDetail(item) {
         btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}` +
           `${source.codec ? ' (' + source.codec + ')' : ''}` +
           `${['mp4', 'm3u8', 'mkv', 'mpd'].includes(ext) ? ' .' + ext : ''}`;
-        btn.addEventListener('click', () => attempt(index));
+        btn.addEventListener('click', () => direct
+          ? attempt(index, player.currentTime || 0, player.paused)
+          : attempt(index));
+        sourceButtons.push(btn);
         list.appendChild(btn);
       });
-      sourceBox.append(heading, list);
+      if (direct) sourceBox.append(list);
+      else sourceBox.append(heading, list);
       if (autoPlay && data.sources.length) attempt(0);
     } catch (err) {
       if (seq !== sourcesSeq) return;
@@ -1401,10 +1455,14 @@ async function openDetail(item) {
       p.className = 'error';
       p.textContent = `Sumber gagal dimuat: ${err.message}`;
       sourceBox.appendChild(p);
+      if (direct) $('now-playing').textContent = p.textContent;
     }
   };
 
-  if (detail.type === 'series') {
+  if (direct) {
+    // Sumber sudah terurut HLS dulu: langsung putar yang terbaik.
+    loadSources(0, 0, '', true);
+  } else if (detail.type === 'series') {
     const heading = document.createElement('h3');
     heading.textContent = 'Episode';
     const list = document.createElement('div');
@@ -1454,6 +1512,7 @@ $('stop-playing').addEventListener('click', () => {
   player.load();
   $('sync-play').classList.add('hidden');
   document.body.classList.remove('playing');
+  clearPlayerSources();
   $('player-box').classList.add('hidden');
   showView('browse');
   window.scrollTo({ top: 0, behavior: 'smooth' });
