@@ -1037,3 +1037,142 @@ $('fullscreen').addEventListener('click', () => {
   const wrap = document.querySelector('.player-wrap');
   if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
 });
+
+// ===== Player buatan sendiri (kontrol overlay, bukan bawaan browser) =====
+// Mesin decode tetap browser + hls.js/dash.js lokal; yang buatan sendiri
+// adalah kontrolnya, supaya sama di semua browser dan chat bisa lewat.
+let danmakuOn = localStorage.getItem('danmaku') !== 'off';
+let controlsTimer = null;
+const fmtTime = (sec) => {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
+const canControl = () => amHost || !hostId || hostId === myId ||
+  !(lastRemoteState && (lastRemoteState.title || lastRemoteState.meta));
+function showControls() {
+  $('player-wrap').classList.remove('controls-hidden');
+  clearTimeout(controlsTimer);
+  controlsTimer = setTimeout(() => {
+    if (!player.paused && $('player-chat-form').classList.contains('hidden')) {
+      $('player-wrap').classList.add('controls-hidden');
+    }
+  }, 3000);
+}
+function refreshPlayerUi() {
+  const playing = !player.paused && !player.ended;
+  $('player-play').textContent = playing ? '⏸' : '▶';
+  $('player-big-play').classList.toggle('hidden', playing || !currentUrl);
+  $('player-time').textContent =
+    `${fmtTime(player.currentTime)} / ${fmtTime(player.duration)}`;
+  if (player.duration && document.activeElement !== $('player-seek')) {
+    $('player-seek').value = String(Math.round(
+      (player.currentTime / player.duration) * 1000));
+  }
+  $('player-mute').textContent = player.muted || !player.volume ? '🔇' : '🔊';
+  $('player-danmaku').classList.toggle('off', !danmakuOn);
+  $('danmaku').style.display = danmakuOn ? '' : 'none';
+}
+function togglePlay() {
+  showControls();
+  if (!canControl()) {
+    $('now-playing').textContent =
+      'Kamu penonton: putar/jeda ikut host ya.';
+    return;
+  }
+  if (player.paused) player.play().catch(() => {});
+  else player.pause();
+}
+function seekBy(delta) {
+  showControls();
+  if (!canControl()) return;
+  player.currentTime = Math.min(player.duration || 1e9,
+    Math.max(0, (player.currentTime || 0) + delta));
+}
+$('player-play').addEventListener('click', togglePlay);
+$('player-big-play').addEventListener('click', togglePlay);
+$('player-back').addEventListener('click', () => seekBy(-10));
+$('player-fwd').addEventListener('click', () => seekBy(10));
+player.addEventListener('click', togglePlay);
+player.addEventListener('dblclick', (e) => {
+  const rect = player.getBoundingClientRect();
+  seekBy(e.clientX < rect.left + rect.width / 2 ? -10 : 10);
+});
+$('player-wrap').addEventListener('pointermove', showControls);
+$('player-wrap').addEventListener('touchstart', showControls,
+  { passive: true });
+$('player-seek').addEventListener('input', () => {
+  showControls();
+  if (!canControl() || !player.duration) return;
+  player.currentTime = (Number($('player-seek').value) / 1000) *
+    player.duration;
+});
+$('player-mute').addEventListener('click', () => {
+  player.muted = !player.muted;
+  refreshPlayerUi();
+});
+$('player-volume').addEventListener('input', () => {
+  player.volume = Number($('player-volume').value) / 100;
+  player.muted = player.volume === 0;
+  refreshPlayerUi();
+});
+$('player-danmaku').addEventListener('click', () => {
+  danmakuOn = !danmakuOn;
+  localStorage.setItem('danmaku', danmakuOn ? 'on' : 'off');
+  refreshPlayerUi();
+});
+$('player-chat').addEventListener('click', () => {
+  $('player-chat-form').classList.toggle('hidden');
+  showControls();
+  if (!$('player-chat-form').classList.contains('hidden')) {
+    $('player-chat-input').focus();
+  }
+});
+$('player-chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('player-chat-input').value.trim();
+  if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'chat', text }));
+  $('player-chat-input').value = '';
+});
+$('player-pip').addEventListener('click', async () => {
+  try {
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture();
+    } else if (player.requestPictureInPicture) {
+      await player.requestPictureInPicture();
+    }
+  } catch { /* PiP tidak didukung browser ini */ }
+});
+$('player-full').addEventListener('click', () => {
+  const wrap = $('player-wrap');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
+  else if (player.webkitEnterFullscreen) player.webkitEnterFullscreen();
+});
+for (const event of ['play', 'pause', 'ended', 'loadedmetadata',
+  'durationchange', 'volumechange']) {
+  player.addEventListener(event, refreshPlayerUi);
+}
+player.addEventListener('timeupdate', refreshPlayerUi);
+for (const event of ['waiting', 'stalled', 'seeking']) {
+  player.addEventListener(event, () =>
+    $('player-spinner').classList.remove('hidden'));
+}
+for (const event of ['playing', 'canplay', 'seeked', 'pause', 'error']) {
+  player.addEventListener(event, () =>
+    $('player-spinner').classList.add('hidden'));
+}
+document.addEventListener('keydown', (e) => {
+  if ($('player-box').classList.contains('hidden')) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (e.code === 'Space' || e.key === 'k') {
+    e.preventDefault(); togglePlay();
+  } else if (e.key === 'ArrowLeft') seekBy(-10);
+  else if (e.key === 'ArrowRight') seekBy(10);
+  else if (e.key === 'f') $('player-full').click();
+  else if (e.key === 'm') $('player-mute').click();
+});
+refreshPlayerUi();

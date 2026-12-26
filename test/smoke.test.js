@@ -358,3 +358,18 @@ test('semua proksi: poster, sync, dan pustaka pemutar lokal', () => {
   assert.ok(fs.statSync('public/vendor/hls.min.js').size > 100000);
   assert.ok(fs.statSync('public/vendor/dash.all.min.js').size > 100000);
 });
+
+test('player buatan sendiri: kontrol overlay, bukan bawaan browser', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  assert.ok(!/<video id="player"[^>]*controls/.test(html),
+    'kontrol bawaan browser masih ada');
+  for (const id of ['player-play', 'player-seek', 'player-volume',
+    'player-danmaku', 'player-chat-form', 'player-full', 'player-pip',
+    'player-spinner', 'player-big-play']) {
+    assert.ok(html.includes(`id="${id}"`), `${id} hilang`);
+  }
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /function togglePlay/);
+  assert.match(app, /danmakuOn/);
+});
