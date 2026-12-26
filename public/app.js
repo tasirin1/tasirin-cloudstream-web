@@ -1070,7 +1070,7 @@ function showControls() {
 }
 function refreshPlayerUi() {
   const playing = !player.paused && !player.ended;
-  $('player-play').textContent = playing ? '⏸' : '▶';
+  $('player-big-play').textContent = playing ? '⏸' : '▶';
   $('player-big-play').classList.toggle('hidden', playing || !currentUrl);
   $('player-time').textContent =
     `${fmtTime(player.currentTime)} / ${fmtTime(player.duration)}`;
@@ -1097,10 +1097,37 @@ function seekBy(delta) {
   player.currentTime = Math.min(player.duration || 1e9,
     Math.max(0, (player.currentTime || 0) + delta));
 }
-$('player-play').addEventListener('click', togglePlay);
 $('player-big-play').addEventListener('click', togglePlay);
-$('player-back').addEventListener('click', () => seekBy(-10));
-$('player-fwd').addEventListener('click', () => seekBy(10));
+function episodeStep(delta) {
+  showControls();
+  if (!canControl()) return;
+  if (episodeContext) {
+    const { detail, se, ep, loadSources } = episodeContext;
+    const episodes = detail.episodes || [];
+    const index = episodes.findIndex((x) => x.se === se && x.ep === ep);
+    const target = episodes[index + delta];
+    if (target) {
+      cancelAutoNext();
+      loadSources(target.se, target.ep, target.name, true);
+      return;
+    }
+  }
+  seekBy(delta * 10);
+}
+$('player-back').addEventListener('click', () => episodeStep(-1));
+$('player-fwd').addEventListener('click', () => episodeStep(1));
+$('player-cc').addEventListener('click', () => {
+  const sel = $('subtitle-select');
+  if (sel.value) {
+    sel.dataset.prev = sel.value;
+    sel.value = '';
+  } else {
+    sel.value = sel.dataset.prev ||
+      ([...sel.options].find((o) => o.value) || {}).value || '';
+  }
+  sel.dispatchEvent(new Event('change'));
+  $('player-cc').classList.toggle('off', !sel.value);
+});
 player.addEventListener('click', togglePlay);
 player.addEventListener('dblclick', (e) => {
   const rect = player.getBoundingClientRect();

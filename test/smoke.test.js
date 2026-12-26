@@ -364,7 +364,7 @@ test('player buatan sendiri: kontrol overlay, bukan bawaan browser', () => {
   const html = fs.readFileSync('public/index.html', 'utf8');
   assert.ok(!/<video id="player"[^>]*controls/.test(html),
     'kontrol bawaan browser masih ada');
-  for (const id of ['player-play', 'player-seek',
+  for (const id of ['player-seek', 'player-cc',
     'player-danmaku', 'player-full',
     'player-spinner', 'player-big-play']) {
     assert.ok(html.includes(`id="${id}"`), `${id} hilang`);
@@ -407,4 +407,14 @@ test('kontrol player ramping, tidak lebay', () => {
 test('seek bar tipis tanpa bingkai input', () => {
   const css = require('fs').readFileSync('public/style.css', 'utf8');
   assert.match(css, /#player-seek\{height:18px;padding:0;border:0;background:transparent/);
+});
+
+test('player ala YouTube full-bleed tanpa bezel', () => {
+  const fs = require('fs');
+  const css = fs.readFileSync('public/style.css', 'utf8');
+  assert.match(css, /#player-box\{margin:0 -\.8rem\}/);
+  assert.match(css, /\.player-wrap\{border-radius:0/);
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  assert.ok(html.includes('id="player-cc"'));
+  assert.ok(!html.includes('id="player-play"'));
 });
