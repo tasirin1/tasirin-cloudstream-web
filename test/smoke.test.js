@@ -316,4 +316,5 @@ test('history: halaman sendiri lewat tombol sidebar, bukan di beranda', () => {
   assert.match(html, /id="history-view"/);
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.match(app, /open-history.*showView\('history'\)/s);
+  assert.match(html, /#movie-grid,#history-grid\{[^}]*repeat\(4,/);
 });

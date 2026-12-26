@@ -382,3 +382,10 @@ video { max-height: none !important; }
 .spinner{width:18px;height:18px;flex:0 0 auto;border-radius:50%;border:3px solid #2b3358;border-top-color:#e50914;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.spinner{animation-duration:2s}}
+
+/* Grid poster 4 per baris di HP (beranda + history) */
+@media(max-width:899px){
+  .movie-card .meta{padding:.35rem .4rem .45rem}
+  .movie-card h3{font-size:.72rem}
+  .movie-card p{font-size:.65rem}
+}
