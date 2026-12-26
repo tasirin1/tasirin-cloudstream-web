@@ -290,7 +290,10 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
 
   // Blokir region dipisah per mode: tab dewasa yang ditolak region
   // tidak boleh meracuni katalog normal (dan sebaliknya).
-  if (Date.now() < (adult ? regionBlockedAdultUntil : regionBlockedUntil)) {
+  const adultTabPath = /tab-operating|operating-module/.test(pathWithQuery);
+  if (Date.now() < (adult
+    ? (adultTabPath ? regionBlockedAdultUntil : 0)
+    : regionBlockedUntil)) {
     throw new Error('MovieBox: Service not available in current region');
   }
   for (const host of HOSTS.slice(0, 4)) {
@@ -343,7 +346,7 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
     if (response.status === 403 && /not available in current region/i.test(text)) {
       // IP server di wilayah yang ditolak API mobile: semua host sama,
       // jangan bakar puluhan detik mencoba satu-satu tiap permintaan.
-      if (adult) regionBlockedAdultUntil = Date.now() + 10 * 60 * 1000;
+      if (adult && adultTabPath) regionBlockedAdultUntil = Date.now() + 10 * 60 * 1000;
       else regionBlockedUntil = Date.now() + 10 * 60 * 1000;
       break;
     }
