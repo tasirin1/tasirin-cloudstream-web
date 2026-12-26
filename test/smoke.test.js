@@ -654,21 +654,23 @@ test('provider dewasa baru: redtube/youporn/tube8/porntrex/sexvid 18+', async ()
     for (const s of sections) assert.match(s.name, /18\+/, id);
   }
   const rt = providers.get('redtube');
-  const items = rt._parseList('<article data-testid="video-box" '
-    + 'aria-label="Judul RT"><a href="/123456789">'
-    + '<img data-src="https://ei.rdtcdn.com/x/1.jpg"></a></article>');
+  // Katalog RedTube lewat API resmi (scrape www kosong dari IP Koyeb).
+  const items = rt._parseApi(JSON.stringify({ videos: [{ video: {
+    video_id: '123456789', title: 'Judul RT', duration: '10:00',
+    default_thumb: 'https://ei.rdtcdn.com/x/1.jpg' } }] }));
   assert.equal(items[0].detailPath, '123456789');
   assert.equal(items[0].adult, true);
   assert.match(items[0].poster, /rdtcdn/);
-  const alt = rt._parseList('<a href="/987654321" title="Judul Alt">'
-    + '<img src="https://ei.rdtcdn.com/y/2.jpg" alt="Judul Alt"></a>');
-  assert.equal(alt[0].detailPath, '987654321');
+  assert.equal(rt._sectionSearch('trending'), 'sex');
+  assert.equal(rt._sectionSearch('indonesia'), 'indonesia');
+  assert.match(rt._apiPath('sex', 1), /api|searchVideos/);
+  assert.match(rt._apiPath('sex', 1), /ordering=mostviewed/);
   const serverSrc = require('fs').readFileSync('server.js', 'utf8');
   assert.match(serverSrc, /Hasil kosong tidak disimpan/);
   assert.match(serverSrc, /count === 0.*no-store/);
   const ep = rt._mediaEndpoint('"mediaDefinitions":[{"format":"hls",'
     + '"videoUrl":"\\/media\\/hls?s=abc"}]');
-  assert.equal(ep.endpoint, 'https://www.redtube.com/media/hls?s=abc');
+  assert.equal(ep.endpoint, 'https://embed.redtube.com/media/hls?s=abc');
   const src = rt._parseMediaJson(JSON.stringify([{ quality: '720',
     videoUrl: 'https:\\/\\/ev.rdtcdn.com\\/a\\/master.m3u8' }]));
   assert.equal(src[0].quality, 720);
