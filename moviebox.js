@@ -1196,14 +1196,15 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
     return true;
   };
 
-  // 0. MovieBoxWeb: domain player dinamis, play lalu download.
+  // 0. MovieBoxWeb: domain player dinamis, download dulu (film penuh;
+  // play bisa pratinjau terbatas 15 menit), play cadangan.
   {
     const host = await resolvePlayerDomain();
     for (const dub of wanted) {
       if (deadlineExpired()) break;
       const slug = dub.detailPath || trustedSlug;
       if (!slug || /^\d+$/.test(slug)) continue;
-      for (const endpoint of ['play', 'download']) {
+      for (const endpoint of ['download', 'play']) {
         if (deadlineExpired()) break;
         const root = await webPlayJson(host, endpoint, dub.id, slug, se, ep).catch(() => null);
         const data = (root && root.data) || {};
