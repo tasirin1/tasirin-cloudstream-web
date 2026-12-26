@@ -1158,10 +1158,19 @@ test('audit v0.20.91 dash jalan, sections in-flight, caption, sync retry', async
   const server = fs.readFileSync('server.js', 'utf8');
   assert.ok(server.indexOf("const src = String(text") <
     server.indexOf('const lower = src.toLowerCase()'));
-  assert.match(server, /sectionsInFlight\.delete\(provider\.id\); return hit/);
+  assert.match(server, /promise\.finally/);
   assert.match(server, /uriTotal \+ segmentTotal > 2500/);
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.ok(app.indexOf('url === appliedCaptionUrl') <
     app.indexOf('captionInFlight.add(url)'));
   assert.match(app, /action === 'url' \|\| action === 'caption'/);
+});
+
+test('audit v0.20.92 sections finally sesudah set, retry sync token', () => {
+  const fs = require('node:fs');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.ok(server.indexOf('sectionsInFlight.set(provider.id, promise)') <
+    server.indexOf('promise.finally'));
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /gen === syncGen/);
 });

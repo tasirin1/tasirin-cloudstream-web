@@ -676,10 +676,12 @@ $('chat-form').addEventListener('submit', (e) => {
 });
 
 let stopSyncToken = 0;
+let syncGen = 0;
 let lastSyncMeta = null;
 let viewerOptOutKey = '';
 let pendingStopSync = false;
 function sendSync(action, extra = {}) {
+  const gen = ++syncGen;
   if (action === 'url' && extra.meta) lastSyncMeta = extra.meta;
   if (action !== 'stop') { stopSyncToken++; pendingStopSync = false; }
   if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -697,7 +699,10 @@ function sendSync(action, extra = {}) {
     // Rate-limit server bisa menelan sync cepat tanpa kabar:
     // kirim ulang sekali sesudah jendela limit lewat.
     setTimeout(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(payload);
+      // Stop/url/caption baru membatalkan retry basi ini.
+      if (gen === syncGen && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      }
     }, 700);
   }
   if (action === 'stop') {

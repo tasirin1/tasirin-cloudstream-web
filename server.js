@@ -889,7 +889,7 @@ function createAppServer(options = {}) {
     if (sectionsInFlight.has(provider.id)) return sectionsInFlight.get(provider.id);
     const promise = (async () => {
       const release = providerGate.acquire(ip);
-      if (!release) { sectionsInFlight.delete(provider.id); return hit ? hit.sections : []; }
+      if (!release) return hit ? hit.sections : [];
       try {
         const sections = ((await provider.sections()) || []).slice(0, 50);
         sectionsCache.set(provider.id, { sections,
@@ -899,9 +899,17 @@ function createAppServer(options = {}) {
         sectionsCache.set(provider.id, { sections: hit ? hit.sections : [],
           expires: Date.now() + 30000 });
         return hit ? hit.sections : [];
-      } finally { release(); sectionsInFlight.delete(provider.id); }
+      } finally { release(); }
     })();
     sectionsInFlight.set(provider.id, promise);
+    // Hapus sesudah set: IIFE bisa selesai sinkron (gerbang penuh)
+    // sebelum set, delete di dalam IIFE jadi no-op dan promise
+    // basi terkunci selamanya.
+    promise.finally(() => {
+      if (sectionsInFlight.get(provider.id) === promise) {
+        sectionsInFlight.delete(provider.id);
+      }
+    });
     return promise;
   }
   const sectionAdult = (section) => Boolean(section &&
