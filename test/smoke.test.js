@@ -418,3 +418,9 @@ test('player ala YouTube full-bleed tanpa bezel', () => {
   assert.ok(html.includes('id="player-cc"'));
   assert.ok(!html.includes('id="player-play"'));
 });
+
+test('mp4 browser yang pasti 428 disembunyikan', () => {
+  const app = require('fs').readFileSync('public/app.js', 'utf8');
+  assert.match(app, /s\.origin !== 'server' && extOf\(s\) === 'mp4'/);
+  assert.match(app, /ditolak CDN lewat proksi \(428\)/);
+});

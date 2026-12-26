@@ -766,11 +766,17 @@ async function openDetail(item) {
         : s.quality === 480 ? 1 : s.quality === 1080 ? 2 : 3);
       data.sources.sort((a, b) => pathRank(a) - pathRank(b) ||
         qualityRank(a) - qualityRank(b));
-      // mp4 resource terikat IP browser dan ditolak CDN (428) lewat
-      // proksi maupun langsung; bila ada DASH, sembunyikan supaya
-      // tidak ada klik yang menembak CDN dengan permintaan pasti gagal.
-      if (data.sources.some((s) => extOf(s) === 'mpd')) {
-        data.sources = data.sources.filter((s) => extOf(s) !== 'mp4');
+      // mp4 resource dari browser terikat IP peminta dan ditolak CDN
+      // (428) lewat proksi server: sembunyikan selalu, bukan cuma bila
+      // ada DASH, supaya tidak ada klik yang pasti gagal.
+      const beforeMp4 = data.sources.length;
+      data.sources = data.sources.filter((s) =>
+        !(s.origin !== 'server' && extOf(s) === 'mp4'));
+      if (!data.sources.length && beforeMp4) {
+        sourceBox.innerHTML = '<p class="error">Episode ini cuma punya ' +
+          'sumber mp4 yang ditolak CDN lewat proksi (428). ' +
+          'Coba episode/judul lain ya.</p>';
+        return;
       }
       const captions = (data.captions || []).slice()
         .sort((a, b) => (/indo/i.test(b.lang) ? 1 : 0) - (/indo/i.test(a.lang) ? 1 : 0));
