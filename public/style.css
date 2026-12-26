@@ -489,3 +489,6 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 #player-controls button,#player-controls input{pointer-events:auto}
 .player-wrap.controls-hidden #player-controls button,
 .player-wrap.controls-hidden #player-controls input{pointer-events:none}
+
+/* Ruang bawah supaya tombol Chat melayang tidak menutupi baris terakhir. */
+#app-screen{padding-bottom:5.5rem}
