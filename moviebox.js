@@ -561,12 +561,26 @@ async function home(sectionKey, page = 1) {
     // Tab Midnight 18+ MovieBox = tabId 9 di tab-operating. Isi tab
     // cuma etalase modul; katalog penuhnya di operating-module/item-list
     // per modul (tabCode), jadi gabungkan semuanya.
+    // Semua jalan paralel dengan anggaran total pendek: gateway
+    // memutus balasan yang terlalu lama (502).
+    const extraPromise = page === 1
+      ? Promise.all(['hentai', 'vivamax', 'ullu', 'erotic'].map((q) =>
+          mobileSearch(q, 1, true).catch(() => [])))
+      : Promise.resolve([]);
     const data = await Promise.race([
       dataOf(`/wefeed-mobile-bff/tab-operating?page=1&pageSize=24&tabId=9`,
         { adult: true }).catch(() => null),
-      new Promise((r) => setTimeout(() => r(null), 8000)),
+      new Promise((r) => setTimeout(() => r(null), 6000)),
     ]);
-    if (!data) return mobileSearch('hentai', page, true);
+    if (!data) {
+      const extra = await Promise.race([
+        extraPromise, new Promise((r) => setTimeout(() => r([]), 4000))]);
+      const seen = new Set(); const items = [];
+      for (const list of extra) for (const item of list) {
+        if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
+      }
+      return items.length ? items : mobileSearch('hentai', page, true);
+    }
     const raw = deepSubjects(data);
     const codes = [];
     const seenCode = new Set();
@@ -587,15 +601,14 @@ async function home(sectionKey, page = 1) {
         method: 'POST', adult: true,
         body: { tabId: 9, tabCode, page, perPage: 50 },
       }).then((d) => deepSubjects(d)).catch(() => []))),
-      new Promise((r) => setTimeout(() => r([]), 10000)),
+      new Promise((r) => setTimeout(() => r([]), 5000)),
     ]);
     for (const list of lists) raw.push(...list);
     // Pelengkap: pencarian kata kunci dewasa digabung.
     if (page === 1) {
       const extra = await Promise.race([
-        Promise.all(['hentai', 'vivamax', 'ullu', 'erotic'].map((q) =>
-          mobileSearch(q, 1, true).catch(() => []))),
-        new Promise((r) => setTimeout(() => r([]), 8000)),
+        extraPromise,
+        new Promise((r) => setTimeout(() => r([]), 3000)),
       ]);
       const items = toItems(raw, { adult: true });
       const seen = new Set(items.map((x) => x.id));
