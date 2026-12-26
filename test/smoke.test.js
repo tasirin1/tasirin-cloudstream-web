@@ -547,3 +547,27 @@ test('kategori xvideos banyak, semua 18+ dan path tag valid', async () => {
   assert.equal(xv._sectionPath('milf', 2), '/tags/milf/1');
   assert.equal(xv._sectionPath('ngawur', 1), '/');
 });
+
+test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  // Preferensi ditulis cookie persisten + localStorage, dibaca balik.
+  assert.match(app, /max-age=31536000; SameSite=Lax/);
+  assert.match(app, /cookiePref\(k\) \? cookieGet\(k\) : null/);
+  assert.match(app, /if \(cookiePref\(k\)\) cookieSet\(k, v\)/);
+  // Sumber tersimpan + dipulihkan.
+  assert.match(app, /localStore\.get\('provider'\)/);
+  assert.match(app, /localStore\.set\('provider', activeProviderId\)/);
+  // Mode 18+ hanya tersimpan sesudah konfirmasi, dipulihkan saat refresh,
+  // dan mematikan mode menyimpannya mati (provider dewasa tidak aktif).
+  assert.match(app, /let adultMode = localStore\.get\('adult-mode'\) === '1'/);
+  assert.match(app, /confirm\('Sumber ini khusus 18\+[\s\S]{0,300}localStore\.set\('adult-mode', '1'\)/);
+  assert.match(app, /localStore\.set\('adult-mode', adultMode \? '1' : '0'\)/);
+  // Kategori terakhir per sumber+mode disimpan + dipilih lagi, bukan
+  // selalu kategori pertama; kategori tak dikenal jatuh ke pertama.
+  assert.match(app, /function saveBrowseCategory\(\)/);
+  assert.match(app, /savedBrowseCategory\(providerId, true\)/);
+  assert.match(app, /savedBrowseCategory\(providerId, false\)/);
+  assert.match(app, /data\.sections\[chosen\]\.key/);
+  assert.match(app, /Math\.max\(0, data\.sections\.findIndex/);
+});

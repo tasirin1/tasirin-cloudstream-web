@@ -3,10 +3,45 @@
 const $ = (id) => document.getElementById(id);
 // localStorage bisa melempar di mode privasi/storage diblokir: jangan
 // sampai satu akses mematikan seluruh app.
+// Preferensi (sumber/mode/kategori) ditulis ke localStorage + cookie
+// persisten: refresh, bahkan storage diblokir, pilihan tetap sama.
+// Riwayat/resume/nama tidak ikut cookie (privasi + ukuran).
+const cookiePref = (k) => k === 'provider' || k === 'adult-mode' ||
+  k === 'danmaku' || k.startsWith('browse:');
+const cookieName = (k) => `csweb-${encodeURIComponent(k)}`;
+function cookieGet(k) {
+  try {
+    const hit = document.cookie.split('; ')
+      .find((c) => c.startsWith(`${cookieName(k)}=`));
+    return hit ? decodeURIComponent(hit.slice(cookieName(k).length + 1)) : null;
+  } catch { return null; }
+}
+function cookieSet(k, v) {
+  try {
+    document.cookie = `${cookieName(k)}=${encodeURIComponent(v)}; path=/; ` +
+      `max-age=31536000; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
+  } catch { /* abaikan */ }
+}
 const localStore = {
-  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch { /* abaikan */ } },
-  remove(k) { try { localStorage.removeItem(k); } catch { /* abaikan */ } },
+  get(k) {
+    try {
+      const v = localStorage.getItem(k);
+      if (v !== null) return v;
+    } catch { /* jatuh ke cookie */ }
+    return cookiePref(k) ? cookieGet(k) : null;
+  },
+  set(k, v) {
+    try { localStorage.setItem(k, v); } catch { /* abaikan */ }
+    if (cookiePref(k)) cookieSet(k, v);
+  },
+  remove(k) {
+    try { localStorage.removeItem(k); } catch { /* abaikan */ }
+    if (cookiePref(k)) {
+      try {
+        document.cookie = `${cookieName(k)}=; path=/; max-age=0; SameSite=Lax`;
+      } catch { /* abaikan */ }
+    }
+  },
 };
 // Provider aktif ala CloudStream; MovieBoxClient alias lama.
 let activeProviderId = /^[a-z0-9_-]+$/i.test(localStore.get('provider') || '')
@@ -797,6 +832,25 @@ let browseMode = { kind: 'section', key: '', name: 'Trending', page: 1,
   providerId: activeProviderId };
 let sectionsSeq = 0;
 let browseSeen = new Set();
+// Kategori terakhir per sumber+mode, supaya refresh balik ke kategori
+// yang sama (bukan selalu kategori pertama).
+function saveBrowseCategory() {
+  if (!browseMode.key) return;
+  localStore.set(
+    `browse:${browseMode.providerId || activeProviderId}:${browseMode.adult ? 1 : 0}`,
+    JSON.stringify({ kind: browseMode.kind, key: browseMode.key }));
+}
+function savedBrowseCategory(providerId, adult) {
+  try {
+    const saved = JSON.parse(
+      localStore.get(`browse:${providerId}:${adult ? 1 : 0}`) || 'null');
+    if (saved && ['section', 'search'].includes(saved.kind) &&
+        typeof saved.key === 'string' && saved.key && saved.key.length <= 80) {
+      return saved;
+    }
+  } catch { /* abaikan */ }
+  return null;
+}
 
 function showView(name) {
   $('browse-view').classList.toggle('hidden', name !== 'browse');
@@ -833,6 +887,7 @@ async function loadProviders() {
           return;
         }
         adultMode = true;
+        localStore.set('adult-mode', '1');
         $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
       }
       activeProviderId = sel.value;
@@ -845,7 +900,10 @@ async function loadProviders() {
   } catch { /* satu provider bawaan tetap jalan */ }
 }
 
-let adultMode = false;
+// Mode 18+ hanya tersimpan sesudah konfirmasi umur; refresh
+// memulihkannya (gerbang server adult=1 tetap berlaku).
+let adultMode = localStore.get('adult-mode') === '1';
+if (adultMode) $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
 const ADULT_SECTIONS = [
   ['adult:9', '🔞 Midnight'], ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
   ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],
@@ -861,11 +919,14 @@ function renderAdultSections() {
   sectionsSeq++; // respons loadSections lama tidak menimpa chip 18+
   const box = $('sections');
   box.innerHTML = '';
+  const savedAdult = savedBrowseCategory(activeProviderId, true);
+  const chosenAdult = Math.max(0, ADULT_SECTIONS.findIndex(
+    ([query]) => savedAdult && query === savedAdult.key));
   ADULT_SECTIONS.forEach(([query, name], index) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = name;
-    if (index === 0) btn.classList.add('active');
+    if (index === chosenAdult) btn.classList.add('active');
     btn.addEventListener('click', () => {
       box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
@@ -874,13 +935,19 @@ function renderAdultSections() {
             providerId: activeProviderId, adult: true }
         : { kind: 'search', key: query, name, page: 1,
             providerId: activeProviderId, adult: true };
+      saveBrowseCategory();
       loadBrowse(false);
     });
     box.appendChild(btn);
   });
-  browseMode = { kind: 'section', key: ADULT_SECTIONS[0][0],
-    name: ADULT_SECTIONS[0][1], page: 1, providerId: activeProviderId,
-    adult: true };
+  browseMode = ADULT_SECTIONS[chosenAdult][0] === 'adult:9'
+    ? { kind: 'section', key: ADULT_SECTIONS[chosenAdult][0],
+        name: ADULT_SECTIONS[chosenAdult][1], page: 1,
+        providerId: activeProviderId, adult: true }
+    : { kind: 'search', key: ADULT_SECTIONS[chosenAdult][0],
+        name: ADULT_SECTIONS[chosenAdult][1], page: 1,
+        providerId: activeProviderId, adult: true };
+  saveBrowseCategory();
   loadBrowse(false);
 }
 
@@ -894,22 +961,27 @@ async function loadAdultProviderSections() {
     if (data.error) throw new Error(data.error);
     const box = $('sections');
     box.innerHTML = '';
+    const saved = savedBrowseCategory(providerId, true);
+    const chosen = Math.max(0, data.sections.findIndex(
+      (section) => saved && section.key === saved.key));
     data.sections.forEach((section, index) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = section.name;
-      if (index === 0) btn.classList.add('active');
+      if (index === chosen) btn.classList.add('active');
       btn.addEventListener('click', () => {
         box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         browseMode = { kind: 'section', key: section.key, name: section.name,
           page: 1, providerId, adult: true };
+        saveBrowseCategory();
         loadBrowse(false);
       });
       box.appendChild(btn);
     });
-    browseMode = { kind: 'section', key: data.sections[0].key,
-      name: data.sections[0].name, page: 1, providerId, adult: true };
+    browseMode = { kind: 'section', key: data.sections[chosen].key,
+      name: data.sections[chosen].name, page: 1, providerId, adult: true };
+    saveBrowseCategory();
     loadBrowse(false);
   } catch (err) {
     if (seq === sectionsSeq) {
@@ -929,22 +1001,27 @@ async function loadSections() {
     if (seq !== sectionsSeq || providerId !== activeProviderId || adultMode) return;
     const box = $('sections');
     box.innerHTML = '';
+    const saved = savedBrowseCategory(providerId, false);
+    const chosen = Math.max(0, data.sections.findIndex(
+      (section) => saved && section.key === saved.key));
     data.sections.forEach((section, index) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = section.name;
-      if (index === 0) btn.classList.add('active');
+      if (index === chosen) btn.classList.add('active');
       btn.addEventListener('click', () => {
         box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         browseMode = { kind: 'section', key: section.key, name: section.name,
           page: 1, providerId };
+        saveBrowseCategory();
         loadBrowse(false);
       });
       box.appendChild(btn);
     });
-    browseMode = { kind: 'section', key: data.sections[0].key,
-      name: data.sections[0].name, page: 1, providerId };
+    browseMode = { kind: 'section', key: data.sections[chosen].key,
+      name: data.sections[chosen].name, page: 1, providerId };
+    saveBrowseCategory();
     loadBrowse(false);
   } catch {
     if (seq === sectionsSeq) {
@@ -1548,6 +1625,7 @@ $('sidebar-overlay').addEventListener('click', closeSidebar);
 $('toggle-adult').addEventListener('click', () => {
   if (!adultMode && !confirm('Mode 18+ berisi film dewasa. Kamu sudah 18 tahun ke atas?')) return;
   adultMode = !adultMode;
+  localStore.set('adult-mode', adultMode ? '1' : '0');
   $('toggle-adult').textContent = adultMode ? '🔞 Mode 18+: Nyala' : '🔞 Mode 18+: Mati';
   if (!adultMode && window.__adultProviderIds &&
       window.__adultProviderIds.has(activeProviderId)) {
