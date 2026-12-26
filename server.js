@@ -407,9 +407,9 @@ function rewriteDashManifest(text, base) {
   // berisi ribuan '<Location ' tanpa '>'. CDATA/entity/backslash
   // dinetralkan: isi BaseURL/Location dibuang, atribut absolut
   // dipotong jadi nama berkas di proksi.
+  const src = String(text || '');
   const lower = src.toLowerCase();
   let out = ''; let i = 0;
-  const src = String(text || '');
   while (i < src.length) {
     const lt = src.indexOf('<', i);
     if (lt < 0) { out += src.slice(i); break; }
@@ -880,6 +880,7 @@ function createAppServer(options = {}) {
   // Sections provider custom itu request upstream: cache 5 menit
   // supaya home/pagination tidak memukul /sections tiap request
   // dan kegagalannya tidak menggagalkan katalog yang ter-cache.
+  const playlistQuota = new Map();
   const sectionsCache = new Map();
   const sectionsInFlight = new Map();
   async function sectionsOf(provider, ip = '') {
@@ -888,7 +889,7 @@ function createAppServer(options = {}) {
     if (sectionsInFlight.has(provider.id)) return sectionsInFlight.get(provider.id);
     const promise = (async () => {
       const release = providerGate.acquire(ip);
-      if (!release) return hit ? hit.sections : [];
+      if (!release) { sectionsInFlight.delete(provider.id); return hit ? hit.sections : []; }
       try {
         const sections = ((await provider.sections()) || []).slice(0, 50);
         sectionsCache.set(provider.id, { sections,
@@ -1764,6 +1765,23 @@ function createAppServer(options = {}) {
       const out = [];
       let rejectPlaylist = false;
       let registeredTotal = 0;
+      const uriTotal = (text.match(/URI="/g) || []).length;
+      if (uriTotal + segmentTotal > 2500) {
+        res.status(502).type('text/plain').send('Playlist terlalu banyak URI.');
+        return;
+      }
+      const quotaKey = req.ip || '';
+      const quotaNow = Date.now();
+      const quota = playlistQuota.get(quotaKey);
+      if (quota && quotaNow - quota.at < 60000 &&
+          quota.count + uriTotal + segmentTotal > 3000) {
+        res.status(429).type('text/plain').send('Terlalu banyak playlist.');
+        return;
+      }
+      playlistQuota.set(quotaKey, quota && quotaNow - quota.at < 60000
+        ? { at: quota.at, count: quota.count + uriTotal + segmentTotal }
+        : { at: quotaNow, count: uriTotal + segmentTotal });
+      if (playlistQuota.size > 5000) playlistQuota.clear();
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) { out.push(line); continue; }

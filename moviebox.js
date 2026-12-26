@@ -1109,11 +1109,12 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   const seen = new Set();
   let seq = 0;
   const add = (url, quality, label, codec, headers, via = 'mobile') => {
+    if (out.length >= 60) return false;
+    if (typeof url !== 'string' || url.length > 4000) return false;
     if (!isPlayableUrl(url)) return false;
-    const key = `${url}|${quality}|${label}`;
+    const key = `${url}|${quality}|${String(label || '').slice(0, 80)}`;
     if (seen.has(key)) return false;
     seen.add(key);
-    if (out.length >= 60) return false;
     out.push({
       url, quality, label: String(label || 'Original Audio').slice(0, 80),
       codec: String(codec || '').slice(0, 40),
@@ -1137,9 +1138,9 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
         const signCookie = data.signCookie || (root && root.signCookie) || '';
         const signKey = data.signHeaderKey || (root && root.signHeaderKey) || '';
         let found = 0;
-        for (const stream of streams) {
+        for (const stream of streams.slice(0, 30)) {
           const qualities = String(stream.resolutions || '').split(',')
-            .map((q) => parseInt(q, 10)).filter((q) => q > 0);
+            .map((q) => parseInt(q, 10)).filter((q) => q > 0).slice(0, 12);
           const headers = {
             Referer: `${host}/spa/videoPlayPage/movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&detailSe=${encodeURIComponent(se)}&detailEp=${encodeURIComponent(ep)}&lang=en`,
             ...(signCookie ? { Cookie: String(signCookie) } : {}),
@@ -1171,7 +1172,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
       const streams = Array.isArray(play && play.streams) ? play.streams
         : Array.isArray(play && play.data && play.data.streams) ? play.data.streams : [];
       let found = 0;
-      for (const stream of streams.filter(Boolean)) {
+      for (const stream of streams.filter(Boolean).slice(0, 30)) {
         const quality = parseInt(String(stream.resolutions || '').split(',')[0], 10) || 0;
         const headers = stream.signCookie ? { Cookie: String(stream.signCookie) } : {};
         if (add(stream.url, quality, dub.label, stream.codecName, headers, 'mobile')) found++;
@@ -1221,8 +1222,8 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
       for (const signType of [1, 0]) {
         const data = await h5Request(`/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}&streamSignType=${signType}&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`, { refererPath: `movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&lang=id` }).catch(() => null);
         const streams = Array.isArray(data && data.streams) ? data.streams : [];
-        for (const stream of streams.filter(Boolean)) {
-          const qualities = String(stream.resolutions || '').split(',').map((q) => parseInt(q, 10)).filter((q) => q > 0);
+        for (const stream of streams.filter(Boolean).slice(0, 30)) {
+          const qualities = String(stream.resolutions || '').split(',').map((q) => parseInt(q, 10)).filter((q) => q > 0).slice(0, 12);
           for (const quality of qualities.length ? qualities : [0]) add(stream.url, quality, dub.label, stream.codecName, { Referer: 'https://movie-box.co/' }, 'H5');
         }
         if (streams.length) break;
@@ -1235,7 +1236,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
     const play = slug ? await webPlay(id, se, ep, slug) : null;
     for (const stream of (Array.isArray(play && play.streams) ? play.streams : []).filter(Boolean)) {
       const qualities = String(stream.resolutions || '').split(',')
-        .map((q) => parseInt(q, 10)).filter((q) => q > 0);
+        .map((q) => parseInt(q, 10)).filter((q) => q > 0).slice(0, 12);
       for (const quality of qualities.length ? qualities : [0]) {
         add(stream.url, quality, 'Original Audio', stream.codecName,
           { Referer: `${WEB_HOST}/` }, 'H5');

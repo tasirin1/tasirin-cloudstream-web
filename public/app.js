@@ -302,6 +302,7 @@ let hostSyncedUrl = '';
 let myId = '';
 let hostId = '';
 let lastAnchorAt = 0;
+let hostSince = 0;
 let lastAnchorPos = -1;
 let lastAnchorServerTime = 0;
 // Offset jam klien->server dari ping/pong (sampel RTT terkecil).
@@ -343,7 +344,7 @@ function correctDrift(state, allowSeek = true) {
     }
   }
   if (!state || player.readyState < 1) return;
-  if (!amHost && isStaleAnchor(state)) {
+  if (!amHost && isStaleAnchor(state) && !hostStale()) {
     // Anchor basi: berhenti rapi, jangan seek mundur berulang.
     player.playbackRate = 1;
     if (!player.paused) player.pause();
@@ -533,7 +534,7 @@ function joinRoom() {
       if (client && client.setRoomToken) client.setRoomToken(roomToken);
       reconnects = 0;
       myId = msg.id || '';
-      hostId = msg.hostId || '';
+      hostId = msg.hostId || ''; hostSince = Date.now();
       // Reconnect: peran host dihitung ulang dari server, bukan sisa
       // sebelum putus (host bisa sudah berganti/promosi berubah).
       amHost = Boolean(hostId && hostId === myId && currentUrl &&
@@ -572,7 +573,7 @@ function joinRoom() {
     } else if (msg.type === 'members') {
       renderMembers(msg.members);
       if (msg.hostId) {
-        hostId = msg.hostId;
+        hostId = msg.hostId; hostSince = Date.now();
         // Host lama keluar: yang dipromosikan meneruskan heartbeat.
         if (hostId === myId && currentUrl) {
           amHost = true;
@@ -586,7 +587,7 @@ function joinRoom() {
       renderChat(msg.message);
     } else if (msg.type === 'sync') {
       if (typeof msg.hostId === 'string' && msg.hostId) {
-        hostId = msg.hostId;
+        hostId = msg.hostId; hostSince = Date.now();
         amHost = hostId === myId && Boolean(currentUrl);
       }
       applyState(msg.state && typeof msg.state === 'object' ? msg.state : null,
@@ -687,10 +688,18 @@ function sendSync(action, extra = {}) {
     if (action === 'stop') pendingStopSync = true;
     return;
   }
-  ws.send(JSON.stringify({
+  const payload = JSON.stringify({
     type: 'sync', action, position: player.currentTime || 0,
     playing: !player.paused, ...extra,
-  }));
+  });
+  ws.send(payload);
+  if (action === 'url' || action === 'caption') {
+    // Rate-limit server bisa menelan sync cepat tanpa kabar:
+    // kirim ulang sekali sesudah jendela limit lewat.
+    setTimeout(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(payload);
+    }, 700);
+  }
   if (action === 'stop') {
     // Stop bisa tertelan rate-limit server (play/pause sesaat
     // sebelumnya): kirim ulang sekali, batal bila film baru mulai.
@@ -806,9 +815,9 @@ async function readTextCapped(response, cap) {
 const captionInFlight = new Set();
 async function applyCaption(caption) {
   const url = (caption && caption.url) || '';
+  if (url === appliedCaptionUrl) return;
   if (url && captionInFlight.has(url)) return;
   if (url) captionInFlight.add(url);
-  if (url === appliedCaptionUrl) return;
   // Naikkan seq + hapus track lama DULU, juga saat backoff, supaya
   // subtitle film lama tidak tampil dan request lama tidak menang.
   const seq = ++captionSeq;
@@ -938,6 +947,19 @@ function applyRemoteCaption(state) {
     // Anchor berulang bukan perintah caption baru: CC pilihan
     // penonton sendiri tidak ditimpa tiap 5 detik.
     return;
+  }
+  const sel = $('subtitle-select');
+  if (sel) {
+    sel.innerHTML = '<option value="">Mati</option>';
+    if (meta.captionUrl) {
+      const opt = document.createElement('option');
+      opt.value = meta.captionUrl;
+      opt.textContent = meta.captionLang || 'Subtitle';
+      opt.dataset.lang = meta.captionLang || '';
+      sel.appendChild(opt);
+      sel.value = meta.captionUrl;
+      sel.dataset.prev = meta.captionUrl;
+    }
   }
   applyCaption(meta.captionUrl
     ? { lang: meta.captionLang || '', url: meta.captionUrl } : null);
@@ -2128,7 +2150,7 @@ const fmtTime = (sec) => {
   const s = String(sec % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
-const hostStale = () => Boolean(hostId && hostId !== myId && lastAnchorAt && Date.now() - lastAnchorAt > 120000);
+const hostStale = () => Boolean(hostId && hostId !== myId && (lastAnchorAt || hostSince) && Date.now() - Math.max(lastAnchorAt, hostSince) > 120000);
 const canControl = () => amHost || !hostId || hostId === myId || hostStale();
 function setControlsHidden(hidden) {
   if (hidden) closeQualityMenu();

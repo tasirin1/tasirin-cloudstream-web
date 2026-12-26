@@ -1152,3 +1152,16 @@ test('audit v0.20.90 dash linear, uri cap, token charset, reconnect host', () =>
   assert.match(app, /joinedOnce && hostId === myId/);
   assert.match(app, /hostStale/);
 });
+
+test('audit v0.20.91 dash jalan, sections in-flight, caption, sync retry', async () => {
+  const fs = require('node:fs');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.ok(server.indexOf("const src = String(text") <
+    server.indexOf('const lower = src.toLowerCase()'));
+  assert.match(server, /sectionsInFlight\.delete\(provider\.id\); return hit/);
+  assert.match(server, /uriTotal \+ segmentTotal > 2500/);
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.ok(app.indexOf('url === appliedCaptionUrl') <
+    app.indexOf('captionInFlight.add(url)'));
+  assert.match(app, /action === 'url' \|\| action === 'caption'/);
+});
