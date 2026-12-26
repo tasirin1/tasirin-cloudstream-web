@@ -403,3 +403,8 @@ test('kontrol player ramping, tidak lebay', () => {
     assert.ok(!html.includes(`id="${id}"`), `${id} masih ada`);
   }
 });
+
+test('seek bar tipis tanpa bingkai input', () => {
+  const css = require('fs').readFileSync('public/style.css', 'utf8');
+  assert.match(css, /#player-seek\{height:18px;padding:0;border:0;background:transparent/);
+});

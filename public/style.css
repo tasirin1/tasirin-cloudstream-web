@@ -446,3 +446,9 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 .player-row{gap:.15rem}
 .player-row button{font-size:.95rem;padding:.2rem .4rem}
 #subtitle-select{background:#171d33;color:#e8ecf4;border:1px solid #2b3358;border-radius:999px;padding:.18rem .55rem;font-size:.8rem;min-height:30px}
+
+/* Seek bar tipis beneran: tanpa padding/bingkai input umum. */
+#player-seek{height:18px;padding:0;border:0;background:transparent;border-radius:0}
+#player-seek::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:rgba(255,255,255,.35)}
+#player-seek::-moz-range-track{height:4px;border-radius:999px;background:rgba(255,255,255,.35)}
+#player-seek::-moz-range-progress{height:4px;border-radius:999px;background:#e50914}
