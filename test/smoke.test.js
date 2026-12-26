@@ -147,7 +147,7 @@ test('semua proksi: directEligible tidak lagi membuka jalur langsung', () => {
   assert.ok(app.includes("sendSync('anchor')"), 'heartbeat anchor hilang');
   assert.ok(!app.includes("mode === 'langsung'"), 'mode langsung masih ada');
   const server = fs.readFileSync('server.js', 'utf8');
-  assert.ok(server.includes('selalu'), 'resolve segar server hilang');
+  assert.ok(server.includes('dedupe in-flight'), 'resolve segar server hilang');
 });
 
 test('moviebox-client: tanda tangan mobile sama dengan server', () => {

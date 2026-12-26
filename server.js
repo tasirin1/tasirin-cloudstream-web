@@ -454,15 +454,14 @@ function createAppServer(options = {}) {
       given.length === process.env.HEALTHZ_TOKEN.length &&
       crypto.timingSafeEqual(Buffer.from(given),
         Buffer.from(process.env.HEALTHZ_TOKEN));
+    if (!full) return res.json({ ok: true });
     return res.json({
-    ok: true, version: VERSION,
-    uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
-    rooms: rooms.size,
-    members: [...rooms.values()].reduce((n, r) => n + r.members.size, 0),
-    warpProxy: Boolean(warpDispatcher),
-    ...(full ? {
+      ok: true, version: VERSION,
+      uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
+      rooms: rooms.size,
+      members: [...rooms.values()].reduce((n, r) => n + r.members.size, 0),
+      warpProxy: Boolean(warpDispatcher),
       lastStream: lastStreams[0] || null, lastStreams, lastSources, lastEvents,
-    } : {}),
     });
   });
   // Browser melaporkan sumber fallback-nya supaya ikut tercatat.
@@ -493,11 +492,13 @@ function createAppServer(options = {}) {
 
   let catalogCache = null;
   let catalogCacheAt = 0;
+  let catalogRetryAt = 0;
   let catalogInFlight = null;
   app.get('/api/catalog', rateLimit('catalog', 60), requireRoomToken, async (req, res) => {
     try {
       const now = Date.now();
-      if (!catalogCache || now - catalogCacheAt > CATALOG_TTL_MS) {
+      if ((!catalogCache || now - catalogCacheAt > CATALOG_TTL_MS) &&
+          now >= catalogRetryAt) {
         if (!catalogInFlight) {
           const started = Date.now();
           catalogInFlight = fetchCatalog(repos, fetchFn)
@@ -507,9 +508,15 @@ function createAppServer(options = {}) {
               if (!catalog.errors || !catalog.errors.length) {
                 catalogCache = catalog;
                 catalogCacheAt = Date.now();
-              } else if (!catalogCache) {
-                catalogCache = catalog;
-                catalogCacheAt = 0;
+                catalogRetryAt = 0;
+              } else {
+                // Sajikan cache lama, coba lagi paling cepat 60 detik
+                // lagi (bukan refetch tiap permintaan).
+                catalogRetryAt = Date.now() + 60 * 1000;
+                if (!catalogCache) {
+                  catalogCache = catalog;
+                  catalogCacheAt = 0;
+                }
               }
               logEvent('catalog', {
                 plugins: (catalog.plugins || []).length,
@@ -532,17 +539,41 @@ function createAppServer(options = {}) {
   // ---- MovieBox: menu kategori, pencarian, detail, sumber putar ----
   const movieCache = new Map();
   const movieInFlight = new Map();
-  async function cached(key, ttlMs, fn) {
+  const movieNewKeysByIp = new Map();
+  async function cached(key, ttlMs, fn, ip = '') {
     const hit = movieCache.get(key);
     if (hit && Date.now() - hit.at < ttlMs) return hit.value;
     if (movieInFlight.has(key)) return movieInFlight.get(key);
-    const promise = cachedInner(key, ttlMs, fn)
+    // Anti-polusi: satu IP hanya boleh menambah 60 kunci cache baru
+    // per menit; selebihnya tetap dilayani tapi tidak disimpan,
+    // jadi cache sah tidak terdesak query unik beruntun.
+    let store = true;
+    if (ip && !hit) {
+      const nowKeys = Date.now();
+      const hits = (movieNewKeysByIp.get(ip) || [])
+        .filter((at) => nowKeys - at < 60000);
+      if (hits.length >= 60) store = false;
+      else hits.push(nowKeys);
+      movieNewKeysByIp.set(ip, hits);
+      if (movieNewKeysByIp.size > 5000) {
+        for (const [k, v] of movieNewKeysByIp) {
+          if (!v.length || nowKeys - v[v.length - 1] > 60000) {
+            movieNewKeysByIp.delete(k);
+          }
+        }
+        while (movieNewKeysByIp.size > 5000) {
+          movieNewKeysByIp.delete(movieNewKeysByIp.keys().next().value);
+        }
+      }
+    }
+    const promise = cachedInner(key, ttlMs, fn, store)
       .finally(() => movieInFlight.delete(key));
     movieInFlight.set(key, promise);
     return promise;
   }
-  async function cachedInner(key, ttlMs, fn) {
+  async function cachedInner(key, ttlMs, fn, store = true) {
     const value = await fn();
+    if (!store) return value;
     if (movieCache.size >= 300) {
       for (const [oldKey, old] of movieCache) {
         if (Date.now() - old.at > 10 * 60 * 1000) movieCache.delete(oldKey);
@@ -602,7 +633,7 @@ function createAppServer(options = {}) {
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     return cached(`${provider.id}:home:${section}:${page}`, 5 * 60 * 1000, async () => ({
       items: (await provider.home(section, page) || []).slice(0, 100),
-    }));
+    }), req.ip || '');
   }));
   app.get(['/api/movie/search', '/api/provider/:provider/search'], rateLimit('movie', 300), requireRoomToken, movieRoute((req) => {
     const provider = providerOf(req);
@@ -611,7 +642,7 @@ function createAppServer(options = {}) {
     if (!q) return { items: [] };
     return cached(`${provider.id}:search:${req.query.adult === '1' ? '18:' : ''}${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
       items: (await provider.search(q, page, req.query.adult === '1') || []).slice(0, 100),
-    }));
+    }), req.ip || '');
   }));
   app.get(['/api/movie/detail', '/api/provider/:provider/detail'], rateLimit('movie', 300), requireRoomToken, movieRoute((req) => {
     const provider = providerOf(req);
@@ -624,7 +655,7 @@ function createAppServer(options = {}) {
           detail.episodes = detail.episodes.slice(0, 2000);
         }
         return detail;
-      });
+      }, req.ip || '');
   }));
 
   // Sumber video didaftarkan server lalu diproksi, supaya header yang
@@ -758,10 +789,72 @@ function createAppServer(options = {}) {
   // Poster juga lewat proksi server (token room via query karena <img>
   // tidak bisa mengirim header). Hanya gambar, maks 5 MB.
   const posterCache = new Map();
+  const posterInFlight = new Map();
   let posterCacheBytes = 0;
   let activePosters = 0;
   const POSTER_MAX_BYTES = 3 * 1024 * 1024;
   const POSTER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+  function storePoster(url, type, buf) {
+    // Hitung dari entri yang benar-benar ada saat ini (bukan tangkapan
+    // basi sebelum fetch), supaya race tidak membuat penghitung negatif.
+    const existing = posterCache.get(url);
+    if (existing) posterCacheBytes -= existing.buf.length;
+    posterCache.delete(url);
+    posterCache.set(url, { type, buf, at: Date.now() });
+    posterCacheBytes += buf.length;
+    while (posterCache.size > 300 ||
+           posterCacheBytes > POSTER_CACHE_MAX_BYTES) {
+      const oldestKey = posterCache.keys().next().value;
+      const oldest = posterCache.get(oldestKey);
+      posterCache.delete(oldestKey);
+      if (oldest) posterCacheBytes -= oldest.buf.length;
+    }
+    if (posterCacheBytes < 0) posterCacheBytes = 0;
+  }
+  async function fetchPoster(url) {
+    // Upstream poster sesekali gagal sesaat: coba dua kali.
+    let upstream = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        ({ res: upstream } = await fetchPublic(url, {
+          headers: { 'user-agent': 'Mozilla/5.0',
+            accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
+        }));
+        if (upstream.ok) break;
+        if (upstream.body) upstream.body.cancel().catch(() => {});
+        upstream = null;
+      } catch { upstream = null; }
+    }
+    if (!upstream) return null;
+    const type = (upstream.headers.get('content-type') || '')
+      .split(';')[0].trim().toLowerCase();
+    const declared = Number(upstream.headers.get('content-length')) || 0;
+    if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(type) ||
+        declared > POSTER_MAX_BYTES || !upstream.body) {
+      if (upstream.body) upstream.body.cancel().catch(() => {});
+      return null;
+    }
+    // Baca streaming dengan cap + idle timeout: body raksasa/lambat
+    // diputus di tengah, tidak ditampung dulu baru ditolak.
+    const reader = upstream.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await readChunkIdle(reader, 10000);
+        if (done) break;
+        total += value.length;
+        if (total > POSTER_MAX_BYTES) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } catch { return null; }
+    const buf = Buffer.concat(chunks);
+    storePoster(url, type, buf);
+    return { type, buf };
+  }
   app.get('/api/poster', rateLimit('poster', 600), requireRoomToken,
     async (req, res) => {
       const url = String(req.query.u || '');
@@ -777,78 +870,35 @@ function createAppServer(options = {}) {
           isPrivateHost(hostOf(url))) {
         return res.status(400).json({ error: 'poster tidak valid' });
       }
-      if (activePosters >= 32) {
-        return res.status(429).json({ error: 'poster sibuk, tunggu sebentar' });
-      }
-      activePosters++;
-      try {
-        // Upstream poster sesekali gagal sesaat: coba dua kali.
-        let upstream = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            ({ res: upstream } = await fetchPublic(url, {
-              headers: { 'user-agent': 'Mozilla/5.0',
-                accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
-            }));
-            if (upstream.ok) break;
-            if (upstream.body) upstream.body.cancel().catch(() => {});
-            upstream = null;
-          } catch { upstream = null; }
-        }
-        if (!upstream) {
+      // Dedupe in-flight: permintaan kembar berbagi satu fetch.
+      let pending = posterInFlight.get(url);
+      if (!pending) {
+        if (activePosters >= 32) {
           if (cachedPoster) {
             res.set('content-type', cachedPoster.type);
             return res.send(cachedPoster.buf);
           }
-          return res.status(502).json({ error: 'poster gagal' });
+          return res.status(429).json({ error: 'poster sibuk, tunggu sebentar' });
         }
-        const type = (upstream.headers.get('content-type') || '')
-          .split(';')[0].trim().toLowerCase();
-        const declared = Number(upstream.headers.get('content-length')) || 0;
-        if (!upstream.ok || !/^image\/(png|jpeg|webp|gif|avif)$/.test(type) ||
-            declared > POSTER_MAX_BYTES || !upstream.body) {
-          if (upstream.body) upstream.body.cancel().catch(() => {});
-          return res.status(502).json({ error: 'poster gagal' });
-        }
-        // Baca streaming dengan cap + idle timeout: body raksasa/lambat
-        // diputus di tengah, tidak ditampung dulu baru ditolak.
-        const reader = upstream.body.getReader();
-        req.once('close', () => reader.cancel().catch(() => {}));
-        const chunks = [];
-        let total = 0;
-        for (;;) {
-          const { done, value } = await readChunkIdle(reader, 10000);
-          if (done) break;
-          total += value.length;
-          if (total > POSTER_MAX_BYTES) {
-            await reader.cancel().catch(() => {});
-            return res.status(502).json({ error: 'poster terlalu besar' });
-          }
-          chunks.push(Buffer.from(value));
-        }
-        const buf = Buffer.concat(chunks);
-        if (cachedPoster) posterCacheBytes -= cachedPoster.buf.length;
-        posterCache.set(url, { type, buf, at: Date.now() });
-        posterCacheBytes += buf.length;
-        while (posterCache.size > 300 ||
-               posterCacheBytes > POSTER_CACHE_MAX_BYTES) {
-          const oldestKey = posterCache.keys().next().value;
-          const oldest = posterCache.get(oldestKey);
-          posterCache.delete(oldestKey);
-          if (oldest) posterCacheBytes -= oldest.buf.length;
-        }
-        res.set('content-type', type);
-        res.set('cache-control', 'private, max-age=86400');
-        return res.send(buf);
-      } catch {
-        if (!res.headersSent) {
-          return res.status(502).json({ error: 'poster gagal' });
-        }
-        return undefined;
-      } finally {
-        activePosters--;
+        activePosters++;
+        pending = fetchPoster(url)
+          .catch(() => null)
+          .finally(() => {
+            activePosters--;
+            posterInFlight.delete(url);
+          });
+        posterInFlight.set(url, pending);
       }
+      const fresh = await pending;
+      const serve = fresh || posterCache.get(url) || cachedPoster;
+      if (!serve) {
+        return res.status(502).json({ error: 'poster gagal' });
+      }
+      res.set('content-type', serve.type);
+      res.set('cache-control', 'private, max-age=86400');
+      return res.send(serve.buf);
     });
+  const sourcesInFlight = new Map();
   app.get(['/api/movie/sources', '/api/provider/:provider/sources'],
     rateLimit('sources', 60), requireRoomToken, movieRoute(async (req) => {
     const provider = providerOf(req);
@@ -857,18 +907,27 @@ function createAppServer(options = {}) {
     const se = Math.min(100, Math.max(0, parseInt(req.query.se, 10) || 0));
     const ep = Math.min(2000, Math.max(0, parseInt(req.query.ep, 10) || 0));
     if (!id || !detailPath) throw new Error('id/detailPath kosong');
-    // URL bertanda tangan tidak dibagi dari cache bersama: selalu
-    // resolve segar per peminta.
+    // URL bertanda tangan tidak disimpan di cache bersama; hanya
+    // permintaan bersamaan yang persis sama berbagi satu resolve
+    // (dedupe in-flight), sesudah selesai resolve berikutnya segar.
     const fresh = true;
     const fromCache = false;
-    const sources = await provider.loadLinks(id, detailPath, se, ep);
+    const sourcesKey = `${provider.id}:${id}:${detailPath}:${se}:${ep}`;
+    if (!sourcesInFlight.has(sourcesKey)) {
+      sourcesInFlight.set(sourcesKey,
+        Promise.resolve()
+          .then(() => provider.loadLinks(id, detailPath, se, ep))
+          .finally(() => sourcesInFlight.delete(sourcesKey)));
+    }
+    const sources = await sourcesInFlight.get(sourcesKey);
     const sourceList = Array.isArray(sources) ? sources : (sources.sources || []);
     const captions = Array.isArray(sources) ? [] : (sources.captions || []);
     noteSources('server', sourceList, { id, detailPath, se, ep, cached: fromCache, fresh });
     return {
       captions: (Array.isArray(captions) ? captions : []).slice(0, 20)
-        .filter((c) => c && isHttpUrl(c.url) && !isPrivateHost(hostOf(c.url)))
-        .map((c) => ({ lang: cleanText(c.lang, 40), url: String(c.url).slice(0, 2000) })),
+        .map((c) => c && ({ lang: cleanText(c.lang, 40),
+          url: safeCaptionUrl(c.url) }))
+        .filter((c) => c && c.url),
       sources: sourceList
         .filter((s) => {
           if (!s || !isHttpUrl(s.url) || isPrivateHost(hostOf(s.url))) return false;
@@ -893,6 +952,18 @@ function createAppServer(options = {}) {
     };
   }));
 
+  // Caption hanya dari host allowlist; host asing ditolak supaya
+  // browser penonton tidak mengambil URL arbitrer dari host room.
+  const safeCaptionUrl = (raw) => {
+    const url = String(raw || '').slice(0, 2000);
+    if (!isHttpUrl(url) || isPrivateHost(hostOf(url)) ||
+        !proxyHostAllowed(hostOf(url))) return '';
+    try {
+      const parsed = new URL(url);
+      if (parsed.port && !['80', '443'].includes(parsed.port)) return '';
+    } catch { return ''; }
+    return url;
+  };
   // Browser mendaftarkan URL sumbernya supaya bisa diproksi server.
   app.post('/api/movie/register-source', rateLimit('register', 120), requireRoomToken,
     express.json({ limit: '16kb' }), async (req, res) => {
@@ -989,7 +1060,8 @@ function createAppServer(options = {}) {
       res.status(404).send('Sumber kedaluwarsa, pilih lagi dari daftar sumber.');
       return;
     }
-    if (Date.now() < (cdnCooldownUntil.get(hostOf(entry.url)) || 0)) {
+    const cooldownKey = entry.key || entry.url;
+    if (Date.now() < (cdnCooldownUntil.get(cooldownKey) || 0)) {
       noteStream({ status: 503, host: hostOf(entry.url), range, error: 'cooldown 429 aktif' });
       res.status(503).type('text/plain')
         .send('CDN lagi membatasi server, tunggu dulu baru coba lagi.');
@@ -1055,7 +1127,7 @@ function createAppServer(options = {}) {
       try { upstream = await attempt(2); } catch { /* pakai respons sebelumnya */ }
     }
     if (upstream.status === 429) {
-      cdnCooldownUntil.set(hostOf(entry.url), Date.now() + 10 * 60 * 1000);
+      cdnCooldownUntil.set(cooldownKey, Date.now() + 10 * 60 * 1000);
     }
     if (!upstream.ok && upstream.status !== 206) {
       logEvent('stream-error', { host: hostOf(entry.url),
@@ -1111,25 +1183,38 @@ function createAppServer(options = {}) {
       let text;
       try { text = await readLimited(2 * 1024 * 1024); }
       catch { res.status(502).type('text/plain').send('Playlist rusak.'); return; }
-      let segmentCount = 0;
-      const rewritten = text.split('\n').slice(0, 2000).map((line) => {
+      const lines = text.split('\n');
+      const segmentTotal = lines
+        .filter((line) => line.trim() && !line.trim().startsWith('#')).length;
+      if (lines.length > 2000 || segmentTotal > 500) {
+        res.status(502).type('text/plain').send('Playlist terlalu panjang.');
+        return;
+      }
+      // Segmen/URI hanya didaftarkan bila host-nya allowlist atau
+      // se-registrable-domain dengan playlist; host asing dibuang,
+      // URL aslinya tidak pernah bocor ke klien.
+      const entryDomain = registrableDomain(hostOf(entry.url));
+      const segmentAllowed = (target) => isHttpUrl(target) &&
+        !isPrivateHost(hostOf(target)) &&
+        (proxyHostAllowed(hostOf(target)) ||
+         registrableDomain(hostOf(target)) === entryDomain);
+      const rewritten = lines.map((line) => {
         const trimmed = line.trim();
         if (!trimmed) return line;
         if (trimmed.startsWith('#')) {
           return line.replace(/URI="([^"]+)"/g, (m, uri) => {
             try {
               const target = new URL(uri, entry.url).href;
-              if (!isHttpUrl(target) || isPrivateHost(hostOf(target))) return m;
+              if (!segmentAllowed(target)) return 'URI=""';
               return `URI="${registerStream(target, headersForHost(entry.headers, entry.url, target))}"`;
-            } catch { return m; }
+            } catch { return 'URI=""'; }
           });
         }
-        if (++segmentCount > 500) return line;
         try {
           const target = new URL(trimmed, entry.url).href;
-          if (!isHttpUrl(target) || isPrivateHost(hostOf(target))) return line;
+          if (!segmentAllowed(target)) return '#segmen-asing-dibuang';
           return registerStream(target, headersForHost(entry.headers, entry.url, target));
-        } catch { return line; }
+        } catch { return '#segmen-asing-dibuang'; }
       }).join('\n');
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
       res.send(rewritten);
@@ -1150,6 +1235,12 @@ function createAppServer(options = {}) {
     const streamStarted = Date.now();
     try {
       for (;;) {
+        // Batas durasi total: upstream yang menetes 1 byte/29 detik
+        // tidak boleh menahan slot stream selamanya.
+        if (Date.now() - streamStarted > 30 * 60 * 1000) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
         const { done, value } = await readChunkIdle(reader, 30000);
         if (done) break;
         bytes += value.length;
@@ -1259,6 +1350,7 @@ function createAppServer(options = {}) {
     let joined = null;
     let lastChatAt = 0;
     let lastSyncAt = 0;
+    let lastAnchorAt = 0;
     let lastPingAt = 0;
     let joinAttempts = 0;
     let messageHits = [];
@@ -1375,18 +1467,25 @@ function createAppServer(options = {}) {
         // (play/pause/seek/heartbeat). Memulai judul baru (url)
         // mengambil alih host. Penonton tidak bisa menggeser room.
         const isHost = room.hostId === joined.id;
-        // Ganti film hanya host, atau siapa pun bila room belum memutar
-        // apa-apa (yang pertama memilih jadi host).
-        if (msg.action === 'url' && !isHost &&
-            (room.state.url || room.state.title || room.state.meta ||
-             room.state.playing)) return;
+        // Ganti film hanya host. Penonton hanya boleh mengambil alih
+        // bila memang tidak ada host yang masih di room (mis. sesudah
+        // host keluar tanpa pengganti); sesudah stop pun host tetap
+        // host, penonton tidak bisa merebut room.
+        const hasHost = Boolean(room.hostId) && room.members.has(room.hostId);
+        if (msg.action === 'url' && !isHost && hasHost) return;
         if (msg.action !== 'url' && !isHost) return;
-        if (msg.action === 'anchor' && now - lastSyncAt < 2000) return;
-        if ((msg.action === 'play' || msg.action === 'pause' ||
-             msg.action === 'caption' || msg.action === 'stop') &&
-            now - lastSyncAt < 200) return;
-        if ((msg.action === 'seek' || msg.action === 'url') && now - lastSyncAt < (msg.action === 'url' ? 500 : 200)) return;
-        lastSyncAt = now;
+        // Anchor punya timestamp sendiri: heartbeat tidak boleh
+        // menelan perintah play/pause/seek host sesudahnya.
+        if (msg.action === 'anchor') {
+          if (now - lastAnchorAt < 2000) return;
+          lastAnchorAt = now;
+        } else {
+          if ((msg.action === 'play' || msg.action === 'pause' ||
+               msg.action === 'caption' || msg.action === 'stop') &&
+              now - lastSyncAt < 200) return;
+          if ((msg.action === 'seek' || msg.action === 'url') && now - lastSyncAt < (msg.action === 'url' ? 500 : 200)) return;
+          lastSyncAt = now;
+        }
         const state = room.state;
         const position = Number.isFinite(msg.position) ? Math.min(24 * 3600, Math.max(0, msg.position)) : currentPosition(state, now);
         if (msg.action === 'url') {
@@ -1416,9 +1515,7 @@ function createAppServer(options = {}) {
             quality: Math.max(0, parseInt(msg.meta.quality, 10) || 0),
             kind: cleanText(msg.meta.kind, 20),
             ext: cleanText(msg.meta.ext, 10),
-            captionUrl: isHttpUrl(msg.meta.captionUrl) &&
-              !isPrivateHost(hostOf(msg.meta.captionUrl))
-              ? String(msg.meta.captionUrl).slice(0, 2000) : '',
+            captionUrl: safeCaptionUrl(msg.meta.captionUrl),
             captionLang: cleanText(msg.meta.captionLang, 40),
             mode: 'proksi',
           } : null;
@@ -1435,9 +1532,7 @@ function createAppServer(options = {}) {
           state.position = position;
         } else if (msg.action === 'caption') {
           if (state.meta) {
-            state.meta.captionUrl = isHttpUrl(msg.captionUrl) &&
-              !isPrivateHost(hostOf(msg.captionUrl))
-              ? String(msg.captionUrl).slice(0, 2000) : '';
+            state.meta.captionUrl = safeCaptionUrl(msg.captionUrl);
             state.meta.captionLang = cleanText(msg.captionLang, 40);
           }
         } else if (msg.action === 'stop') {
@@ -1518,6 +1613,15 @@ function createAppServer(options = {}) {
     for (const [k, until] of cdnCooldownUntil) {
       if (until < now) cdnCooldownUntil.delete(k);
     }
+    for (const [k, v] of stream404Hits) {
+      if (!v.length || now - v[v.length - 1] > 60000) stream404Hits.delete(k);
+    }
+    for (const [k, v] of movieNewKeysByIp) {
+      if (!v.length || now - v[v.length - 1] > 60000) {
+        movieNewKeysByIp.delete(k);
+      }
+    }
+    if (posterCacheBytes < 0) posterCacheBytes = 0;
   }, 10 * 60 * 1000);
   cleanup.unref();
   const heartbeat = setInterval(() => {

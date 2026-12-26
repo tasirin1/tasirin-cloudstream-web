@@ -13,15 +13,47 @@ window.MovieBoxClient = (() => {
   let host = HOSTS[0];
   let roomToken = '';
   const roomHeaders = () => roomToken ? { 'x-room-token': roomToken } : {};
+  const JSON_CAP = 5 * 1024 * 1024;
+  async function readJsonCapped(response) {
+    const declared = Number(response.headers.get('content-length')) || 0;
+    if (declared > JSON_CAP) return null;
+    if (!response.body || !response.body.getReader) {
+      const text = await response.text().catch(() => '');
+      if (text.length > JSON_CAP) return null;
+      try { return JSON.parse(text); } catch { return null; }
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > JSON_CAP) { reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+    const buf = new Uint8Array(total);
+    let off = 0;
+    for (const chunk of chunks) { buf.set(chunk, off); off += chunk.length; }
+    try { return JSON.parse(new TextDecoder().decode(buf)); }
+    catch { return null; }
+  }
+  const fetchSignal = (ms, signal) => {
+    const timeout = AbortSignal.timeout(ms);
+    if (!signal) return timeout;
+    return typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([timeout, signal]) : timeout;
+  };
+  const diagPush = (ctx, msg) => { if (ctx && ctx.diag) ctx.diag.push(msg); };
 
-  async function clientToken() {
+  async function clientToken(ctx = null) {
     const data = await fetch('/api/provider/moviebox/client-token', {
-      signal: AbortSignal.timeout(8000), headers: roomHeaders(),
-    }).then((r) => r.json());
-    return data.token;
+      signal: fetchSignal(8000, ctx && ctx.signal), headers: roomHeaders(),
+    }).then((r) => readJsonCapped(r));
+    return data && data.token;
   }
 
-  async function request(path, forceHost = '', body = null) {
+  async function request(path, forceHost = '', body = null, ctx = null) {
     let lastError = null;
     for (const h of forceHost ? [forceHost] : [host, ...HOSTS.filter((x) => x !== host)]) {
       const headers = {
@@ -32,25 +64,25 @@ window.MovieBoxClient = (() => {
         'X-No-High-Risk-Restrict': '0',
         ...(bearer
           ? { Authorization: `Bearer ${bearer}` }
-          : { 'X-Client-Token': await clientToken() }),
+          : { 'X-Client-Token': await clientToken(ctx) }),
       };
       let response;
       try {
         response = await fetch(h + path, {
           method: body == null ? 'GET' : 'POST', headers,
           body: body == null ? undefined : JSON.stringify(body),
-          signal: AbortSignal.timeout(12000),
+          signal: fetchSignal(12000, ctx && ctx.signal),
         });
       } catch (err) {
         lastError = err.message;
-        diag.push(`${diagName(path)}@${h.split('//')[1].split('.')[0]}:ERR`);
+        diagPush(ctx, `${diagName(path)}@${h.split('//')[1].split('.')[0]}:ERR`);
         continue;
       }
       const xUser = response.headers.get('x-user');
       if (xUser) {
         try { bearer = JSON.parse(xUser).token || bearer; } catch { /* abaikan */ }
       }
-      const root = await response.json().catch(() => null);
+      const root = await readJsonCapped(response).catch(() => null);
       if (root && root.code === 0) {
         host = h;
         return root.data;
@@ -61,27 +93,30 @@ window.MovieBoxClient = (() => {
     throw new Error(`MovieBox: ${lastError}`);
   }
 
-  async function ensureToken() {
+  async function ensureToken(ctx = null) {
     if (!bearer) {
-      await request('/wefeed-h5api-bff/subject/trending?page=1&perPage=1').catch(() => null);
+      await request('/wefeed-h5api-bff/subject/trending?page=1&perPage=1',
+        '', null, ctx).catch(() => null);
     }
   }
 
-  async function detail(detailPath) {
-    await ensureToken();
+  async function detail(detailPath, ctx = null) {
+    await ensureToken(ctx);
     const data = await request(
-      `/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`);
+      `/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`,
+      '', null, ctx);
     return (data && data.subject) || {};
   }
 
-  async function playStreams(id, detailPath, se, ep) {
-    await detail(detailPath).catch(() => null);
+  async function playStreams(id, detailPath, se, ep, ctx = null) {
+    await detail(detailPath, ctx).catch(() => null);
     const q =
       `subjectId=${encodeURIComponent(id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
       '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
     for (const [signType, h] of [[0, HOSTS[0]], [1, HOSTS[0]], [0, HOSTS[1]], [1, HOSTS[1]]]) {
       const data = await request(
-        `/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`, h).catch(() => null);
+        `/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`,
+        h, null, ctx).catch(() => null);
       const streams = (data && data.streams) || [];
       if (streams.length) return streams;
     }
@@ -179,7 +214,6 @@ window.MovieBoxClient = (() => {
   });
   let mobileBearer = '';
   let mobileHost = MOBILE_HOSTS[0];
-  let diag = [];
   const diagName = (path) => path.split('?')[0].split('/').slice(-2).join('/');
 
   function xClientToken(ts) {
@@ -202,7 +236,7 @@ window.MovieBoxClient = (() => {
     return `${ts}|2|${hmacMd5Base64(SIGN_KEY, canonical)}`;
   }
 
-  async function mobileRequest(path, { method = 'GET', body = null, bootstrap = false, adult = false } = {}) {
+  async function mobileRequest(path, { method = 'GET', body = null, bootstrap = false, adult = false, ctx = null } = {}) {
     const accept = 'application/json';
     const contentType = body != null ? 'application/json; charset=utf-8' : 'application/json';
     let lastError = null;
@@ -227,7 +261,7 @@ window.MovieBoxClient = (() => {
       try {
         response = await fetch(url, {
           method, headers, body: body == null ? undefined : body,
-          signal: AbortSignal.timeout(10000),
+          signal: fetchSignal(10000, ctx && ctx.signal),
         });
       } catch (err) {
         lastError = err.message;
@@ -237,20 +271,20 @@ window.MovieBoxClient = (() => {
       if (xUser) {
         try { mobileBearer = JSON.parse(xUser).token || mobileBearer; } catch { /* abaikan */ }
       }
-      const root = await response.json().catch(() => null);
+      const root = await readJsonCapped(response).catch(() => null);
       if (response.status === 200 && root) {
         if (root.data && root.data.token) mobileBearer = String(root.data.token);
         mobileHost = h;
         const d = root.data || {};
         const n = (d.streams || d.list || []).length;
-        diag.push(`${diagName(path)}@${h.split('//')[1].split('.')[0]}:${root.code}/${n}`);
+        diagPush(ctx, `${diagName(path)}@${h.split('//')[1].split('.')[0]}:${root.code}/${n}`);
         return root;
       }
       lastError = root ? `${root.code || response.status} ${root.message || ''}`
         : `HTTP ${response.status}`;
       if (/not available in current region/i.test(lastError)) break;
     }
-    diag.push(`${diagName(path)}:GAGAL ${String(lastError).slice(0, 60)}`);
+    diagPush(ctx, `${diagName(path)}:GAGAL ${String(lastError).slice(0, 60)}`);
     throw new Error(`MovieBox mobile: ${lastError}`);
   }
   const mobileData = async (path, options) => {
@@ -258,7 +292,7 @@ window.MovieBoxClient = (() => {
     return (root && root.data) || null;
   };
 
-  async function mobileToken() {
+  async function mobileToken(ctx = null) {
     if (mobileBearer) {
       try {
         const payload = JSON.parse(atob(mobileBearer.split('.')[1]
@@ -268,15 +302,14 @@ window.MovieBoxClient = (() => {
       mobileBearer = '';
     }
     await mobileRequest('/wefeed-mobile-bff/user-api/visitor-login',
-      { method: 'POST', body: '{}', bootstrap: true }).catch(() => null);
+      { method: 'POST', body: '{}', bootstrap: true, ctx }).catch(() => null);
     if (!mobileBearer) {
       await mobileRequest('/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=',
-        { bootstrap: true }).catch(() => null);
+        { bootstrap: true, ctx }).catch(() => null);
     }
   }
 
-  const captions = [];
-  function addCaptions(list) {
+  function addCaptions(list, captions) {
     for (const c of (list || []).filter(Boolean)) {
       const url = String(c.url || '');
       if (!/^https?:\/\//i.test(url)) continue;
@@ -285,13 +318,14 @@ window.MovieBoxClient = (() => {
     }
   }
 
-  async function mobileSources(wanted, se, ep, add) {
-    await mobileToken();
+  async function mobileSources(wanted, se, ep, add, ctx) {
+    await mobileToken(ctx);
     for (const dub of wanted) {
+      if (ctx.signal.aborted) return;
       // File siap pakai di detail mobile (resourceDetectors).
       const det = await mobileData(
-        `/wefeed-mobile-bff/subject-api/get?subjectId=${encodeURIComponent(dub.id)}&detail=1`
-      ).catch(() => null);
+        `/wefeed-mobile-bff/subject-api/get?subjectId=${encodeURIComponent(dub.id)}&detail=1`,
+        { ctx }).catch(() => null);
       for (const detector of ((det && det.resourceDetectors) || []).filter(Boolean)) {
         for (const res of (detector.resolutionList || []).filter(Boolean)) {
           if (ep > 0 && res.episode && res.episode !== ep) continue;
@@ -302,33 +336,33 @@ window.MovieBoxClient = (() => {
         if (detector.downloadUrl) add(detector.downloadUrl, 0, dub.label, '');
       }
       const res = await mobileData(
-        `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
-      ).catch(() => null);
+        `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`,
+        { ctx }).catch(() => null);
       const list = ((res && res.list) || []).filter(Boolean);
       const codes = [se * 10000 + ep, se * 100 + ep, ep];
       const chosen = list.filter((item) => codes.includes(item.episode || 0));
       for (const item of chosen.length ? chosen : (se === 0 && ep === 0 ? list : [])) {
         add(item.resourceLink || item.url, item.resolution || 0, dub.label, '');
-        addCaptions(item.extCaptions);
+        addCaptions(item.extCaptions, ctx.captions);
       }
       const collect = async (s, e, extra = '') => {
         const play = await mobileData(
-          `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}${extra}`
-        ).catch(() => null);
+          `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}${extra}`,
+          { ctx }).catch(() => null);
         let found = 0;
         let h264 = 0;
         for (const stream of ((play && play.streams) || []).filter(Boolean)) {
-          addCaptions(stream.extCaptions);
-          if (!captions.length && stream.id) {
+          addCaptions(stream.extCaptions, ctx.captions);
+          if (!ctx.captions.length && stream.id) {
             // Subtitle per stream, sama seperti provider Android.
             for (const path of [
               `/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=${encodeURIComponent(dub.id)}&streamId=${encodeURIComponent(stream.id)}`,
               `/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${encodeURIComponent(dub.id)}&resourceId=${encodeURIComponent(stream.id)}`,
               `/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId=${encodeURIComponent(dub.id)}&resourceId=${encodeURIComponent(stream.id)}&episode=${e}`,
             ]) {
-              const cap = await mobileData(path).catch(() => null);
-              addCaptions(cap && cap.extCaptions);
-              if (captions.length) break;
+              const cap = await mobileData(path, { ctx }).catch(() => null);
+              addCaptions(cap && cap.extCaptions, ctx.captions);
+              if (ctx.captions.length) break;
             }
           }
           const qualities = String(stream.resolutions || '').split(',')
@@ -353,16 +387,17 @@ window.MovieBoxClient = (() => {
     }
   }
 
-  let sourcesQueue = Promise.resolve();
   let sourcesSeq = 0;
+  let sourcesAbort = null;
   function sources(id, detailPath, se = 0, ep = 0) {
-    // Serial + sequence guard: antrean menunggu pekerjaan ASLI selesai
-    // (bukan promise race timeout), jadi run lama yang timeout tidak
-    // bisa menimpa diag/caption run berikutnya.
+    // Permintaan baru membatalkan run basi dan langsung jalan, tidak
+    // mengantre di belakang run lama. Diag/caption per-run (ctx) jadi
+    // run basi yang masih menyelesaikan diri tidak menimpa yang baru.
     const seq = ++sourcesSeq;
-    const inner = sourcesQueue.then(() =>
-      sourcesInner(id, detailPath, se, ep, seq));
-    sourcesQueue = inner.catch(() => {});
+    if (sourcesAbort) sourcesAbort.abort();
+    sourcesAbort = new AbortController();
+    const ctx = { seq, signal: sourcesAbort.signal, diag: [], captions: [] };
+    const inner = sourcesInner(id, detailPath, se, ep, ctx);
     return Promise.race([
       inner,
       new Promise((_, reject) => setTimeout(
@@ -370,9 +405,9 @@ window.MovieBoxClient = (() => {
     ]);
   }
 
-  async function sourcesInner(id, detailPath, se = 0, ep = 0, seq = 0) {
-    const isCurrent = () => seq === sourcesSeq;
-    const subject = await detail(detailPath).catch(() => ({}));
+  async function sourcesInner(id, detailPath, se = 0, ep = 0, ctx) {
+    const isCurrent = () => ctx.seq === sourcesSeq && !ctx.signal.aborted;
+    const subject = await detail(detailPath, ctx).catch(() => ({}));
     const dubs = (subject.dubs || []).filter(Boolean).map((d) => ({
       id: String(d.subjectId || ''),
       label: String(d.lanName || ''),
@@ -400,36 +435,36 @@ window.MovieBoxClient = (() => {
       return true;
     };
     // 1. API mobile langsung dari browser pengguna (IP wilayah diterima).
-    diag = [];
-    captions.length = 0;
-    window.MovieBoxClient.lastCaptions = [];
-    await mobileSources(wanted, se, ep, add).catch(() => null);
+    if (isCurrent()) window.MovieBoxClient.lastCaptions = [];
+    await mobileSources(wanted, se, ep, add, ctx).catch(() => null);
     if (!isCurrent()) return out;
-    diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
+    ctx.diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
     // 2. Server (MovieBoxWeb + header signCookie lewat proksi).
     if (!out.length) {
       try {
         const data = await fetch(
           `/api/provider/moviebox/sources?id=${encodeURIComponent(id)}` +
           `&detailPath=${encodeURIComponent(detailPath)}&se=${se}&ep=${ep}`
-          , { signal: AbortSignal.timeout(30000),
-              headers: { 'x-room-token': roomToken } }).then((r) => r.json());
+          , { signal: fetchSignal(30000, ctx.signal),
+              headers: { 'x-room-token': roomToken } })
+          .then((r) => readJsonCapped(r)) || {};
         for (const s of data.sources || []) {
           out.push({ ...s, origin: 'server',
             ext: s.ext || s.kind ||
               String(s.url || '').toLowerCase().split('?')[0].split('.').pop() });
         }
         for (const c of data.captions || []) {
-          if (c && c.url) captions.push({ lang: c.lang || '', url: c.url });
+          if (c && c.url) ctx.captions.push({ lang: c.lang || '', url: c.url });
         }
       } catch { /* lanjut H5 */ }
-      diag.push(`server:${out.length}`);
+      ctx.diag.push(`server:${out.length}`);
       if (!isCurrent()) return out;
     }
     // 3. API web H5 lama.
     if (!out.length) {
       for (const dub of wanted) {
-        const streams = await playStreams(dub.id, dub.detailPath || detailPath, se, ep);
+        if (!isCurrent()) return out;
+        const streams = await playStreams(dub.id, dub.detailPath || detailPath, se, ep, ctx);
         for (const stream of streams.filter(Boolean)) {
           const qualities = String(stream.resolutions || '').split(',')
             .map((q) => parseInt(q, 10)).filter((q) => q > 0);
@@ -440,11 +475,11 @@ window.MovieBoxClient = (() => {
       }
     }
     if (!isCurrent()) return out;
-    diag.push(`akhir:${out.length} sub:${captions.length}`);
-    window.MovieBoxClient.lastCaptions = captions.slice();
-    diag.push(out.slice(0, 6).map((x) =>
+    ctx.diag.push(`akhir:${out.length} sub:${ctx.captions.length}`);
+    window.MovieBoxClient.lastCaptions = ctx.captions.slice();
+    ctx.diag.push(out.slice(0, 6).map((x) =>
       `${String(x.url).toLowerCase().split('?')[0].split('.').pop()}/${x.codec || '?'}/${x.quality}`).join(','));
-    window.MovieBoxClient.lastDiag = diag.join(' · ').slice(0, 400);
+    window.MovieBoxClient.lastDiag = ctx.diag.join(' · ').slice(0, 400);
     // Laporkan sumber browser ke server supaya ikut tercatat di log.
     fetch('/api/movie/sources-log', {
       method: 'POST', headers: { 'Content-Type': 'application/json',

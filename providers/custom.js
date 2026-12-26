@@ -9,29 +9,48 @@ const dns = require('dns');
 const { Agent, fetch: undiciFetch } = require('undici');
 const base = String(process.env.CUSTOM_PROVIDER_URL || '').replace(/\/+$/, '');
 
+// Daftar host privat sama persis dengan moviebox.js.
 function isPrivateHost(hostname) {
-  const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, '')
-    .replace(/\.+$/, '');
-  return host === 'localhost' || host.endsWith('.localhost') ||
+  const host = String(hostname || '').toLowerCase()
+    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  return !host || host === 'localhost' || host.endsWith('.localhost') ||
     host.endsWith('.local') || host === '::1' || host === '::' ||
-    host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
+    /^fe[89ab][0-9a-f]:/.test(host) || /^fec[0-9a-f]:/.test(host) ||
+    /^f[cd][0-9a-f]{2}:/.test(host) || /^ff[0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
-    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.)/.test(host) ||
+    host.startsWith('2001:db8:') || /^2001:0{1,4}:/.test(host) ||
+    host.startsWith('2002:') ||
+    /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    /^198\.(1[89])\./.test(host) ||
+    /^(22[4-9]|23\d|24\d|25[0-5])\./.test(host) ||
     /^\d+$/.test(host);
+}
+async function lookupWithTimeout(host, ms = 3000) {
+  let timer;
+  try {
+    return await Promise.race([
+      dns.promises.lookup(host, { all: true, verbatim: true }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('DNS upstream timeout')), ms);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 async function assertPublicHttps(url) {
   const target = new URL(url);
-  if (target.protocol !== 'https:') throw new Error('provider custom wajib https');
+  if (target.protocol !== 'https:' || target.username || target.password) {
+    throw new Error('provider custom wajib https');
+  }
   if (target.port && target.port !== '443') {
     throw new Error('provider custom port tidak diizinkan');
   }
   if (isPrivateHost(target.hostname)) throw new Error('host tidak diizinkan');
   const host = target.hostname.replace(/^\[|\]$/g, '');
   if (/^[\d.]+$/.test(host) || host.includes(':')) return;
-  const records = await dns.promises.lookup(host, { all: true, verbatim: true });
+  const records = await lookupWithTimeout(host);
   if (!records.length || records.some((r) => isPrivateHost(r.address))) {
     throw new Error('host tidak diizinkan');
   }
@@ -41,19 +60,31 @@ function guardedLookup(hostname, options, callback) {
   if (typeof options === 'function') { callback = options; options = {}; }
   const host = String(hostname).replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (isPrivateHost(host)) { callback(new Error('host tidak diizinkan')); return; }
+  let settled = false;
+  const done = (err, ...args) => {
+    if (settled) return; settled = true; clearTimeout(timer); callback(err, ...args);
+  };
+  const timer = setTimeout(() => done(new Error('DNS upstream timeout')), 3000);
   dns.lookup(host, { all: true, verbatim: true }, (err, records) => {
-    if (err) { callback(err); return; }
+    if (err) { done(err); return; }
     if (!records.length || records.some((r) => isPrivateHost(r.address))) {
-      callback(new Error('host tidak diizinkan')); return;
+      done(new Error('host tidak diizinkan')); return;
     }
-    if (options && options.all) callback(null, records);
-    else callback(null, records[0].address, records[0].family);
+    if (options && options.all) done(null, records);
+    else done(null, records[0].address, records[0].family);
   });
 }
 const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
 const SECOND_LEVEL_SUFFIXES = new Set(['co.id', 'or.id', 'ac.id', 'sch.id',
   'go.id', 'co.uk', 'org.uk', 'com.au', 'net.au', 'com.br', 'co.jp',
-  'co.kr', 'com.cn', 'com.tw', 'com.sg', 'com.my', 'co.in', 'github.io']);
+  'co.kr', 'com.cn', 'com.tw', 'com.sg', 'com.my', 'co.in',
+  // Suffix publik multi-tenant: tenant lain bukan domain yang sama.
+  'github.io', 'gitlab.io', 'vercel.app', 'pages.dev', 'workers.dev',
+  'netlify.app', 'herokuapp.com', 'onrender.com', 'railway.app',
+  'fly.dev', 'deno.dev', 'web.app', 'firebaseapp.com', 'appspot.com',
+  'azurewebsites.net', 'cloudfront.net', 'blogspot.com',
+  'wordpress.com', 'tumblr.com', 'surge.sh', 'glitch.me', 'repl.co',
+  'replit.dev', 'streamlit.app', 'hf.space']);
 function registrableDomain(hostname) {
   const parts = String(hostname || '').toLowerCase().replace(/\.+$/, '')
     .split('.').filter(Boolean);
@@ -71,11 +102,14 @@ try {
 
 async function getJson(path) {
   let current = base + path;
+  const deadline = Date.now() + 20000;
   for (let hop = 0; hop < 4; hop++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('provider custom deadline habis');
     await assertPublicHttps(current);
     const res = await undiciFetch(current, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
       dispatcher: guardedDispatcher,
     });
     if ([301, 302, 303, 307, 308].includes(res.status) &&
@@ -134,15 +168,15 @@ function cleanItem(item) {
 }
 const cleanItems = (value) => asArray(value).slice(0, 60)
   .map(cleanItem).filter(Boolean);
+const STREAM_HEADER_ALLOW = /^(referer|cookie|origin|user-agent|accept|accept-language|range)$/i;
+const STREAM_HEADER_SIGN = /^x-(sign|signature)(-[a-z0-9]+)?$/i;
 function cleanHeaders(headers) {
   const out = {};
   for (const [name, value] of
     Object.entries(headers && typeof headers === 'object' ? headers : {})
       .slice(0, 12)) {
-    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) continue;
-    if (/^(host|content-length|connection|transfer-encoding|authorization)$/i
-      .test(name)) continue;
-    out[name] = str(value, 2000);
+    if (!STREAM_HEADER_ALLOW.test(name) && !STREAM_HEADER_SIGN.test(name)) continue;
+    out[name] = str(value, 2000).replace(/[\r\n]/g, '');
   }
   return out;
 }

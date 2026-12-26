@@ -55,12 +55,21 @@ function posterBlob(url) {
     .then((r) => { if (!r.ok) throw new Error(`poster ${r.status}`); return r.blob(); });
   entry.promise = fetchPoster().catch(() => fetchPoster())
     .then((blob) => { entry.blobUrl = URL.createObjectURL(blob); return entry.blobUrl; })
-    .catch(() => { posterCache.delete(url); return ''; });
+    .catch(() => { if (posterCache.get(url) === entry) posterCache.delete(url); return ''; });
   posterCache.set(url, entry);
   while (posterCache.size > 160) {
-    const [oldUrl, old] = posterCache.entries().next().value;
-    posterCache.delete(oldUrl);
-    if (old.blobUrl) URL.revokeObjectURL(old.blobUrl);
+    const shown = new Set([...document.images].map((img) => img.src));
+    let evicted = false;
+    for (const [oldUrl, old] of posterCache) {
+      // Pending belum punya blobUrl dan yang sedang tampil tidak
+      // boleh dicabut; lewati keduanya (cache boleh lewat cap sesaat).
+      if (!old.blobUrl || shown.has(old.blobUrl)) continue;
+      posterCache.delete(oldUrl);
+      URL.revokeObjectURL(old.blobUrl);
+      evicted = true;
+      break;
+    }
+    if (!evicted) break;
   }
   return entry.promise;
 }
@@ -73,6 +82,13 @@ const posterObserver = 'IntersectionObserver' in window
       }
     }, { rootMargin: '600px 0px' })
   : null;
+function clearObserved(container) {
+  if (posterObserver) {
+    container.querySelectorAll('img').forEach((img) =>
+      posterObserver.unobserve(img));
+  }
+  container.innerHTML = '';
+}
 function loadPoster(img) {
   const url = img.dataset.posterUrl || '';
   if (!url) return;
@@ -116,10 +132,17 @@ let clockOffsetMs = 0;
 let bestRttMs = Infinity;
 function serverNow() { return Date.now() + clockOffsetMs; }
 function targetPosition(state) {
-  if (!state) return 0;
-  if (!state.playing || !state.serverTime) return state.position || 0;
-  return (state.position || 0) +
-    Math.max(0, (serverNow() - state.serverTime) / 1000);
+  if (!state || typeof state !== 'object') return 0;
+  const base = Math.max(0, Number(state.position) || 0);
+  if (!state.playing || !state.serverTime) return base;
+  // Anchor host tiap 5 detik: ekstrapolasi lebih dari 15 detik berarti
+  // anchor basi (host suspend/putus), jangan kejar sampai akhir film.
+  const elapsed = Math.min(15,
+    Math.max(0, (serverNow() - Number(state.serverTime)) / 1000 || 0));
+  const duration = Number(state.duration) ||
+    (currentUrl && Number.isFinite(player.duration) ? player.duration : 0);
+  const target = base + elapsed;
+  return duration > 0 ? Math.min(target, duration) : target;
 }
 // Koreksi drift: >2 detik seek, 0,3-2 detik playbackRate halus,
 // di bawah 0,3 detik kecepatan normal.
@@ -177,6 +200,7 @@ let reconnects = 0;
 let joinedOnce = false;
 let roomToken = '';
 let resumeKey = '';
+let resumeArmedKey = '';
 let episodeContext = null;
 let autoNextTimer = null;
 function cancelAutoNext(clearContext = false) {
@@ -185,6 +209,7 @@ function cancelAutoNext(clearContext = false) {
   if (clearContext) episodeContext = null;
 }
 function saveHistory(item) {
+  if (adultMode || (item && item.adult)) return; // riwayat 18+ tidak disimpan
   try {
     const list = JSON.parse(localStore.get('history') || '[]')
       .filter((x) => x && !(x.detailPath === item.detailPath &&
@@ -201,7 +226,7 @@ function renderHistory() {
   try { list = JSON.parse(localStore.get('history') || '[]'); } catch { list = []; }
   list = Array.isArray(list) ? list.filter((x) => x && x.detailPath && x.title) : [];
   $('history-empty').classList.toggle('hidden', Boolean(list.length));
-  grid.innerHTML = '';
+  clearObserved(grid);
   for (const item of list) grid.appendChild(movieCard(item));
 }
 player.addEventListener('ended', () => {
@@ -226,7 +251,10 @@ player.addEventListener('ended', () => {
 });
 let resumeSavedAt = 0;
 player.addEventListener('timeupdate', () => {
-  if (!resumeKey || Date.now() - resumeSavedAt < 5000) return;
+  // Hanya tulis resume untuk sumber yang metadata-nya sudah siap;
+  // video lama yang masih jalan tidak menimpa kunci film baru.
+  if (!resumeKey || resumeKey !== resumeArmedKey || adultMode ||
+      player.readyState < 1 || Date.now() - resumeSavedAt < 5000) return;
   resumeSavedAt = Date.now();
   const pos = player.currentTime || 0;
   const dur = player.duration || 0;
@@ -263,7 +291,9 @@ function joinRoom() {
     if (socket !== ws) return;
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
+    if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
     if (msg.type === 'error') {
+      msg.error = typeof msg.error === 'string' ? msg.error : 'kesalahan server';
       $('login-error').textContent = msg.error;
       if (!appScreen.classList.contains('hidden')) {
         renderChat({ system: true, text: `Gagal menyambung lagi: ${msg.error} Muat ulang halaman ya.` });
@@ -271,6 +301,7 @@ function joinRoom() {
       reconnects = 99;
       socket.close();
     } else if (msg.type === 'pong') {
+      if (!Number.isFinite(msg.t0) || !Number.isFinite(msg.serverTime)) return;
       const t1 = Date.now();
       const rtt = t1 - msg.t0;
       if (rtt >= 0 && rtt < bestRttMs) {
@@ -288,12 +319,12 @@ function joinRoom() {
       sendPing();
       loginScreen.classList.add('hidden');
       appScreen.classList.remove('hidden');
-      $('room-code').textContent = msg.room;
-      history.replaceState(null, '', `?room=${encodeURIComponent(msg.room)}`);
+      $('room-code').textContent = typeof msg.room === 'string' ? msg.room : roomCode;
+      history.replaceState(null, '', `?room=${encodeURIComponent(msg.room || roomCode)}`);
       renderMembers(msg.members);
       $('chat-log').innerHTML = '';
-      msg.chat.forEach((m) => renderChat(m, true));
-      applyState(msg.state);
+      (Array.isArray(msg.chat) ? msg.chat : []).forEach((m) => renderChat(m, true));
+      applyState(msg.state && typeof msg.state === 'object' ? msg.state : null);
       if (!joinedOnce) loadProviders().then(loadSections);
       joinedOnce = true;
       $('chat-toggle').classList.remove('hidden');
@@ -308,8 +339,9 @@ function joinRoom() {
     } else if (msg.type === 'chat') {
       renderChat(msg.message);
     } else if (msg.type === 'sync') {
-      if (msg.hostId) hostId = msg.hostId;
-      applyState(msg.state, msg.action);
+      if (typeof msg.hostId === 'string' && msg.hostId) hostId = msg.hostId;
+      applyState(msg.state && typeof msg.state === 'object' ? msg.state : null,
+        typeof msg.action === 'string' ? msg.action : '');
     }
   });
   socket.addEventListener('close', () => {
@@ -342,10 +374,15 @@ $('copy-invite').addEventListener('click', async () => {
 });
 
 function renderMembers(members) {
-  $('members').textContent = `👥 ${members.join(', ')}`;
+  const list = (Array.isArray(members) ? members : [])
+    .filter((m) => typeof m === 'string');
+  $('members').textContent = `👥 ${list.join(', ')}`;
 }
 
 function renderChat(message, history = false) {
+  if (!message || typeof message !== 'object' ||
+      typeof message.text !== 'string') return;
+  if (!message.system && typeof message.name !== 'string') return;
   const div = document.createElement('div');
   div.className = 'chat-msg' + (message.system ? ' system' : '');
   if (message.system) {
@@ -356,7 +393,8 @@ function renderChat(message, history = false) {
     div.append(name, document.createTextNode(message.text));
   }
   if (!history && !message.system && document.body.classList.contains('playing') &&
-      $('danmaku').childElementCount < 12) {
+      $('danmaku').childElementCount < 12 &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const fly = document.createElement('div');
     fly.className = 'danmaku-msg';
     fly.textContent = `${message.name}: ${message.text}`;
@@ -399,7 +437,7 @@ function stopEngines() {
   if (hls) { hls.destroy(); hls = null; }
   if (dash) { dash.reset(); dash = null; }
 }
-function loadVideo(url, extHint = '') {
+function loadVideo(url, extHint = '', autoplay = true) {
   // Semua putar lewat proksi server: URL luar ditolak di sini juga.
   let proxyPath = '';
   try {
@@ -439,7 +477,8 @@ function loadVideo(url, extHint = '') {
       lastEngineError = `dash:${e && e.error}:${(e && e.event && e.event.message) || ''}`.slice(0, 200);
       if (playerErrorHandler) playerErrorHandler();
     });
-    dash.initialize(player, url, true);
+    dash.initialize(player, url, autoplay);
+    if (!autoplay) player.pause();
   } else {
     player.src = url;
   }
@@ -449,9 +488,12 @@ function loadVideo(url, extHint = '') {
 let captionBlobUrl = '';
 let captionSeq = 0;
 let appliedCaptionUrl = '__none__';
+const captionFailures = new Map(); // url -> {count, until}
 async function applyCaption(caption) {
   const url = (caption && caption.url) || '';
   if (url === appliedCaptionUrl) return;
+  const failed = captionFailures.get(url);
+  if (url && failed && Date.now() < failed.until) return; // backoff
   const seq = ++captionSeq;
   for (const track of [...player.querySelectorAll('track')]) track.remove();
   if (captionBlobUrl) { URL.revokeObjectURL(captionBlobUrl); captionBlobUrl = ''; }
@@ -469,6 +511,7 @@ async function applyCaption(caption) {
     if (!response.ok) throw new Error(`subtitle ${response.status}`);
     let text = await response.text();
     if (seq !== captionSeq) return;
+    if (text.length > 2 * 1024 * 1024) throw new Error('subtitle terlalu besar');
     if (!/^WEBVTT/.test(text.trim())) {
       // SRT -> WebVTT
       text = 'WEBVTT\n\n' + text.replace(/\r+/g, '')
@@ -486,9 +529,15 @@ async function applyCaption(caption) {
     if (player.textTracks[0]) player.textTracks[0].mode = 'showing';
     // Hanya tandai terpasang sesudah benar-benar berhasil, supaya
     // anchor berikutnya boleh mencoba lagi bila tadi gagal.
+    captionFailures.delete(url);
     if (seq === captionSeq) appliedCaptionUrl = url;
   } catch {
-    if (seq === captionSeq) appliedCaptionUrl = '__none__';
+    if (seq === captionSeq) {
+      appliedCaptionUrl = '__none__';
+      const count = ((captionFailures.get(url) || {}).count || 0) + 1;
+      captionFailures.set(url, { count,
+        until: Date.now() + Math.min(300000, 30000 * 2 ** (count - 1)) });
+    }
   }
 }
 function selectedCaption() {
@@ -524,6 +573,7 @@ async function applyState(state, action = '') {
     currentStateKey = '';
     failedStateKey = '';
     resumeKey = '';
+    resumeArmedKey = '';
     lastRemoteState = null;
     document.body.classList.remove('playing');
     $('player-box').classList.add('hidden');
@@ -555,7 +605,7 @@ async function applyState(state, action = '') {
     return;
   }
   amHost = false;
-  resumeKey = ''; // film host bukan resume pribadi penonton
+  resumeKey = ''; resumeArmedKey = ''; // film host bukan resume penonton
   if (attemptCleanup) attemptCleanup();
   holdRemote(15000);
   playerErrorHandler = () => {
@@ -573,7 +623,8 @@ async function applyState(state, action = '') {
   failedStateKey = '';
   currentStateKey = incomingKey;
   const changed = loadVideo(state.url,
-    (state.meta && (state.meta.ext || state.meta.kind)) || '');
+    (state.meta && (state.meta.ext || state.meta.kind)) || '',
+    Boolean(state.playing));
   if (state.meta && state.meta.captionUrl) {
     applyCaption({ lang: state.meta.captionLang || '', url: state.meta.captionUrl });
   }
@@ -602,9 +653,27 @@ async function applyState(state, action = '') {
 
 // Wasit: hanya host yang menggerakkan room. Penonton pause/seek
 // lokal tidak disiarkan (server juga menolak anchor non-host).
-player.addEventListener('play', () => { if (!applyingRemote && currentUrl && amHost) sendSync('play'); });
+let seekSyncTimer = null;
+let lastSeekSyncAt = 0;
+function sendSeekSync() {
+  const wait = 500 - (Date.now() - lastSeekSyncAt);
+  if (wait > 0) {
+    clearTimeout(seekSyncTimer);
+    seekSyncTimer = setTimeout(sendSeekSync, wait);
+    return;
+  }
+  lastSeekSyncAt = Date.now();
+  if (currentUrl && amHost) sendSync('seek');
+}
+player.addEventListener('play', () => {
+  if (!applyingRemote && amHost) cancelAutoNext();
+  if (!applyingRemote && currentUrl && amHost) sendSync('play');
+});
 player.addEventListener('pause', () => { if (!applyingRemote && currentUrl && amHost) sendSync('pause'); });
-player.addEventListener('seeked', () => { if (!applyingRemote && currentUrl && amHost) sendSync('seek'); });
+player.addEventListener('seeked', () => {
+  if (!applyingRemote && amHost) cancelAutoNext();
+  if (!applyingRemote && currentUrl && amHost) sendSeekSync();
+});
 
 
 // ---------------------------------------------------------- menu & film
@@ -643,7 +712,7 @@ async function loadProviders() {
       // Batalkan respons provider lama yang masih terbang.
       sectionsSeq++; browseSeq++; detailSeq++; sourcesSeq++;
       showView('browse');
-      loadSections();
+      if (adultMode) renderAdultSections(); else loadSections();
     });
   } catch { /* satu provider bawaan tetap jalan */ }
 }
@@ -656,6 +725,7 @@ const ADULT_SECTIONS = [
   ['anime hentai', '🔞 Anime Hentai'],
 ];
 function renderAdultSections() {
+  sectionsSeq++; // respons loadSections lama tidak menimpa chip 18+
   const box = $('sections');
   box.innerHTML = '';
   ADULT_SECTIONS.forEach(([query, name], index) => {
@@ -682,13 +752,14 @@ function renderAdultSections() {
 }
 
 async function loadSections() {
+  if (adultMode) { renderAdultSections(); return; }
   renderHistory();
   const providerId = activeProviderId;
   const seq = ++sectionsSeq;
   try {
     const data = await apiFetch(`${providerApi(providerId)}/sections`)
       .then((r) => r.json());
-    if (seq !== sectionsSeq || providerId !== activeProviderId) return;
+    if (seq !== sectionsSeq || providerId !== activeProviderId || adultMode) return;
     const box = $('sections');
     box.innerHTML = '';
     data.sections.forEach((section, index) => {
@@ -720,7 +791,7 @@ $('search-form').addEventListener('submit', (e) => {
   const q = $('search-input').value.trim();
   if (!q) return;
   browseMode = { kind: 'search', key: q, name: `Hasil cari: ${q}`, page: 1,
-    providerId: activeProviderId };
+    providerId: activeProviderId, adult: adultMode };
   showView('browse');
   loadBrowse(false);
 });
@@ -755,7 +826,7 @@ async function loadBrowse(append, manual = false) {
   }
   $('browse-title').textContent = browseMode.name;
   $('browse-error').textContent = '';
-  if (!append) $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>';
+  if (!append) { clearObserved($('movie-grid')); $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>'; }
   const page = append ? browseMode.page + 1 : browseMode.page;
   const api = providerApi(browseMode.providerId || activeProviderId);
   const url = browseMode.kind === 'search'
@@ -775,7 +846,7 @@ async function loadBrowse(append, manual = false) {
     });
     if (seq !== browseSeq) return;
     if (data.error) throw new Error(data.error);
-    if (!append) $('movie-grid').innerHTML = '';
+    if (!append) clearObserved($('movie-grid'));
     if (!(Array.isArray(data.items) && data.items.length) && !append) {
       $('movie-grid').innerHTML = '<p class="muted">Nggak ada film di sini.</p>';
     }
@@ -795,7 +866,7 @@ async function loadBrowse(append, manual = false) {
   } catch (err) {
     if (seq !== browseSeq) return;
     if (append) browseHasMore = false; // auto berhenti, tombol buat coba lagi
-    if (!append) $('movie-grid').innerHTML = '';
+    if (!append) clearObserved($('movie-grid'));
     $('browse-error').textContent = `Film gagal dimuat: ${err.message}`;
     $('load-more').classList.toggle('hidden', !append);
   } finally {
@@ -833,6 +904,7 @@ function movieCard(item) {
 async function openDetail(item) {
   const providerId = item.provider || activeProviderId;
   const seq = ++detailSeq;
+  sourcesSeq++; // sumber/subtitle detail lama tidak menimpa yang baru
   showView('detail');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   const body = $('detail-body');
@@ -849,7 +921,7 @@ async function openDetail(item) {
     body.textContent = `Detail gagal dimuat: ${err.message}`;
     return;
   }
-  body.innerHTML = '';
+  clearObserved(body);
   const head = document.createElement('div');
   head.className = 'detail-head';
   const img = document.createElement('img');
@@ -943,11 +1015,10 @@ async function openDetail(item) {
       list.className = 'sources';
       const attempt = async (index) => {
         cancelAutoNext();
-        if (!amHost && hostId && hostId !== myId &&
-            (currentUrl || (lastRemoteState &&
-              (lastRemoteState.title || lastRemoteState.meta)))) {
+        if (!amHost && hostId && hostId !== myId) {
           $('now-playing').textContent =
-            'Kamu penonton: yang ganti film host ya. Minta host yang memilih sumber ini.';
+            'Kamu penonton dan host masih di room: yang ganti film host ya, ' +
+            'termasuk sesudah host berhenti. Minta host memilih sumber ini.';
           return;
         }
         const seq = ++applySeq;
@@ -977,7 +1048,8 @@ async function openDetail(item) {
           return;
         }
         resumeKey = `resume:${providerId}:${detail.detailPath}:${se}:${ep}`;
-        const resumeAt = Number(localStore.get(resumeKey)) || 0;
+        resumeArmedKey = ''; // aktif lagi hanya sesudah metadata siap
+        const resumeAt = adultMode ? 0 : Number(localStore.get(resumeKey)) || 0;
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
         currentUrl = null;
@@ -1018,13 +1090,15 @@ async function openDetail(item) {
           player.playbackRate = 1;
           stopEngines();
           if (amHost) sendSync('stop');
-          amHost = false; currentTitle = ''; currentUrl = '';
+          amHost = false; currentTitle = ''; currentUrl = ''; resumeArmedKey = '';
         };
         const onReady = () => {
           if (seq !== applySeq) return;
           cleanup();
-          // History hanya sesudah metadata terbukti bisa diputar.
-          saveHistory({ id: detail.id, title: detail.title,
+          resumeArmedKey = adultMode ? '' : resumeKey;
+          // History hanya sesudah metadata terbukti bisa diputar,
+          // dan tidak untuk mode 18+.
+          if (!adultMode) saveHistory({ id: detail.id, title: detail.title,
             poster: detail.poster, year: detail.year, type: detail.type,
             rating: detail.rating, detailPath: detail.detailPath,
             provider: providerId });
@@ -1048,7 +1122,10 @@ async function openDetail(item) {
           });
           syncUrl();
         };
+        let readyTimer = null;
         const cleanup = () => {
+          clearTimeout(readyTimer);
+          readyTimer = null;
           if (playerErrorHandler === onError) playerErrorHandler = null;
           player.removeEventListener('error', onError);
           player.removeEventListener('loadedmetadata', onReady);
@@ -1058,7 +1135,7 @@ async function openDetail(item) {
         playerErrorHandler = onError;
         player.addEventListener('error', onError);
         if (player.readyState >= 1 && player.currentSrc === url) {
-          setTimeout(onReady, 300);
+          readyTimer = setTimeout(onReady, 300);
         }
         player.addEventListener('loadedmetadata', onReady);
       };
@@ -1126,6 +1203,7 @@ $('stop-playing').addEventListener('click', () => {
   currentStateKey = '';
   failedStateKey = '';
   amHost = false;
+  resumeArmedKey = '';
   stopEngines();
   applyCaption(null);
   player.removeAttribute('src');
@@ -1223,15 +1301,21 @@ const fmtTime = (sec) => {
   const s = String(sec % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
-const canControl = () => amHost || !hostId || hostId === myId ||
-  !(lastRemoteState && (lastRemoteState.title || lastRemoteState.meta));
+const canControl = () => amHost || !hostId || hostId === myId;
+function setControlsHidden(hidden) {
+  $('player-wrap').classList.toggle('controls-hidden', hidden);
+  const controls = $('player-controls');
+  controls.setAttribute('aria-hidden', String(hidden));
+  if ('inert' in controls) controls.inert = hidden;
+  controls.querySelectorAll('button, input').forEach((el) => {
+    el.tabIndex = hidden ? -1 : 0;
+  });
+}
 function showControls() {
-  $('player-wrap').classList.remove('controls-hidden');
+  setControlsHidden(false);
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(() => {
-    if (!player.paused) {
-      $('player-wrap').classList.add('controls-hidden');
-    }
+    if (!player.paused) setControlsHidden(true);
   }, 3000);
 }
 function refreshPlayerUi() {
@@ -1254,12 +1338,14 @@ function togglePlay() {
       'Kamu penonton: putar/jeda ikut host ya.';
     return;
   }
+  cancelAutoNext();
   if (player.paused) player.play().catch(() => {});
   else player.pause();
 }
 function seekBy(delta) {
   showControls();
   if (!canControl()) return;
+  cancelAutoNext();
   player.currentTime = Math.min(player.duration || 1e9,
     Math.max(0, (player.currentTime || 0) + delta));
 }
