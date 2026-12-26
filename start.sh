@@ -1,8 +1,20 @@
 #!/bin/sh
 set -e
 cd /tmp
-# WARP opsional: semua langkah dibatasi timeout supaya startup tidak
-# menggantung; gagal = jalan langsung tanpa proxy.
+# WARP sengaja MATI secara bawaan (keputusan Sayang): tanpa proxy,
+# semua penonton lewat IP server yang sama, jadi URL bertanda tangan
+# yang terikat IP tetap cocok buat 2 orang. WARP hanya jalan bila
+# operator eksplisit mengisi WARP_PROXY ke proxy lokal container ini.
+case "$WARP_PROXY" in
+  *127.0.0.1:25345*|*localhost:25345*) ;;
+  *)
+    echo "WARP mati (sengaja, IP server sama buat semua penonton)"
+    cd /app
+    exec node server.js
+    ;;
+esac
+# Semua langkah dibatasi timeout supaya startup tidak menggantung;
+# gagal = jalan langsung tanpa proxy.
 if timeout 15 wgcf register --accept-tos >/dev/null 2>&1 && timeout 15 wgcf generate >/dev/null 2>&1; then
   cp wgcf-profile.conf /tmp/wireproxy.conf
   printf '\n[Socks5]\nBindAddress = 127.0.0.1:25344\n\n[http]\nBindAddress = 127.0.0.1:25345\n' >> /tmp/wireproxy.conf
@@ -17,12 +29,7 @@ if timeout 15 wgcf register --accept-tos >/dev/null 2>&1 && timeout 15 wgcf gene
     fi
   done
   if [ "$WARP_OK" = 1 ]; then
-    echo "WARP proxy jalan"
-    # Hanya isi bila operator belum mengisi proxy sendiri.
-    if [ -z "$WARP_PROXY" ]; then
-      WARP_PROXY=http://127.0.0.1:25345
-      export WARP_PROXY
-    fi
+    echo "WARP proxy jalan (opt-in operator)"
   else
     echo "WARP belum siap, jalan langsung"
     cat /tmp/wireproxy.log || true

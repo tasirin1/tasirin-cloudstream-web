@@ -80,7 +80,7 @@ npm test
 | `EXTENSION_REPOS` | Alamat `repo.json` ekstensi, pisahkan koma/baris baru | repo MovieBox Tasirin |
 | `CUSTOM_PROVIDER_URL` / `CUSTOM_PROVIDER_NAME` | API JSON provider custom (wajib https) / nama tampilannya | kosong |
 | `PROXY_ALLOWED_HOSTS` | Host CDN tambahan yang boleh diproksi (pisah koma); `*` = semua host publik, sangat tidak disarankan | kosong |
-| `WARP_PROXY` | Proxy WARP manual; kosong = diisi otomatis bila WARP di container terbukti jalan | otomatis |
+| `WARP_PROXY` | Kosong = WARP mati sengaja (semua penonton lewat IP server yang sama); isi `http://127.0.0.1:25345` untuk menghidupkan WARP container | kosong (mati) |
 | `HEALTHZ_TOKEN` | Token header `x-healthz-token` untuk log penuh `/healthz` | kosong (log penuh mati) |
 
 Contoh menambah repository lain:

@@ -325,3 +325,10 @@ test('beranda: auto muat lagi saat scroll (IntersectionObserver + guard)', () =>
   assert.match(app, /rootMargin: '600px 0px'/);
   assert.match(app, /if \(append && \(browseLoading \|\| !browseHasMore\)\) return;/);
 });
+
+test('WARP mati secara bawaan, hanya opt-in operator', () => {
+  const start = require('fs').readFileSync('start.sh', 'utf8');
+  assert.match(start, /WARP mati \(sengaja, IP server sama buat semua penonton\)/);
+  assert.ok(!start.includes('WARP_PROXY=http://127.0.0.1:25345\n      export'),
+    'WARP tidak diisi otomatis');
+});
