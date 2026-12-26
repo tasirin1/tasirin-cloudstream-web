@@ -281,7 +281,7 @@ async function currentToken() {
   return bearer || null;
 }
 
-async function request(pathWithQuery, { method = 'GET', body = null, bootstrap = false } = {}) {
+async function request(pathWithQuery, { method = 'GET', body = null, bootstrap = false, adult = false } = {}) {
   const accept = 'application/json';
   const contentType = body != null ? 'application/json; charset=utf-8' : 'application/json';
   const bodyText = body == null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
@@ -303,6 +303,8 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
       'x-client-info': CLIENT_INFO,
       'x-client-status': '0',
       'x-play-mode': '2',
+      // Family Mode MovieBox: 1 = saring 18+ di server, 0 = mode dewasa.
+      'X-Family-Mode': adult ? '0' : '1',
       'x-client-build': '1790144723381916466.632cf3fe507b339bc757f117f85b4c4a',
     };
     if (!bootstrap) {
@@ -535,7 +537,7 @@ async function mobileHome(sectionKey, page = 1) {
 
 async function mobileSearch(query, page = 1, adult = false) {
   const data = await dataOf('/wefeed-mobile-bff/subject-api/search/v2', {
-    method: 'POST',
+    method: 'POST', adult,
     body: { page, perPage: 20, keyword: query },
   });
   return toItems(subjectsOf(data), { adult });

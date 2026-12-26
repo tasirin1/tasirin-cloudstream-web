@@ -651,6 +651,8 @@ let adultMode = false;
 const ADULT_SECTIONS = [
   ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
   ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],
+  ['uncensored', '🔞 Uncensored'], ['sex', '🔞 Sex'],
+  ['midnight', '🔞 Midnight'], ['anime hentai', '🔞 Anime Hentai'],
 ];
 function renderAdultSections() {
   const box = $('sections');

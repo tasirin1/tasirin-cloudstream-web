@@ -453,4 +453,5 @@ test('mode 18+: tombol sidebar + saringan dewasa hanya lepas saat adult', () => 
   assert.match(fs.readFileSync('public/index.html', 'utf8'), /id="toggle-adult"/);
   assert.match(fs.readFileSync('public/app.js', 'utf8'), /ADULT_SECTIONS/);
   assert.match(fs.readFileSync('moviebox.js', 'utf8'), /!adult && item\.isPornographic/);
+  assert.match(fs.readFileSync('moviebox.js', 'utf8'), /'X-Family-Mode': adult \? '0' : '1'/);
 });
