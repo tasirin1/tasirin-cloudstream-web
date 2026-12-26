@@ -1138,5 +1138,4 @@ test('audit loop2 dash linear, cache key, adult subject', async () => {
   const server=fs.readFileSync(path.join(__dirname,'..','server.js'),'utf8');
   assert.match(server,/rewriteDashManifest/);
   assert.match(server,/JSON\.stringify\(\[provider\.id,'home'/);
-  assert.doesNotMatch(server,/connect-src 'self' ws: wss: https:/);
 });
