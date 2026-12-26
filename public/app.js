@@ -761,7 +761,13 @@ async function loadBrowse(append, manual = false) {
     ? `${api}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}${browseMode.adult ? '&adult=1' : ''}`
     : `${api}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
   try {
-    const data = await apiFetch(url).then(async (r) => {
+    // Katalog 18+ diambil dari browser: IP server ditolak region
+    // MovieBox buat konten dewasa, IP pengguna diterima.
+    const data = browseMode.adult && window.MovieBoxClient
+      ? { items: browseMode.kind === 'section'
+          ? await window.MovieBoxClient.adultCatalog(page)
+          : await window.MovieBoxClient.adultSearch(browseMode.key, page) }
+      : await apiFetch(url).then(async (r) => {
       const text = await r.text();
       try { return JSON.parse(text); }
       catch { throw new Error(`server balas ${r.status}, coba lagi ya`); }

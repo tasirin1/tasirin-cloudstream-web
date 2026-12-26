@@ -198,7 +198,7 @@ window.MovieBoxClient = (() => {
     return `${ts}|2|${hmacMd5Base64(SIGN_KEY, canonical)}`;
   }
 
-  async function mobileRequest(path, { method = 'GET', body = null, bootstrap = false } = {}) {
+  async function mobileRequest(path, { method = 'GET', body = null, bootstrap = false, adult = false } = {}) {
     const accept = 'application/json';
     const contentType = body != null ? 'application/json; charset=utf-8' : 'application/json';
     let lastError = null;
@@ -213,6 +213,8 @@ window.MovieBoxClient = (() => {
         'x-client-info': CLIENT_INFO,
         'x-client-status': '0',
         'x-play-mode': '2',
+        'X-Family-Mode': adult ? '0' : '1',
+        'X-Content-Mode': adult ? '0' : '1',
         'x-client-build': '1790144723381916466.632cf3fe507b339bc757f117f85b4c4a',
         ...(!bootstrap && mobileBearer
           ? { Authorization: `Bearer ${mobileBearer}` } : {}),
@@ -467,7 +469,90 @@ window.MovieBoxClient = (() => {
     return out;
   }
 
+  function deepSubjects(node, out = [], depth = 0) {
+    if (!node || depth > 8 || out.length >= 500) return out;
+    if (Array.isArray(node)) { node.forEach((x) => deepSubjects(x, out, depth + 1)); return out; }
+    if (typeof node !== 'object') return out;
+    if (node.subjectId && (node.title || node.name)) out.push(node);
+    Object.values(node).forEach((x) => deepSubjects(x, out, depth + 1));
+    return out;
+  }
+  const slugOf = (url) => {
+    const m = String(url || '').match(/\/detail\/([^/?#]+)/);
+    return m ? m[1] : '';
+  };
+  function adultItems(raw) {
+    const seen = new Set(); const out = [];
+    for (const item of raw || []) {
+      if (!item || !item.subjectId || seen.has(String(item.subjectId))) continue;
+      const title = String(item.title || item.name || '').trim();
+      if (!title) continue;
+      seen.add(String(item.subjectId));
+      out.push({
+        id: String(item.subjectId), title,
+        type: [2, 7].includes(item.subjectType) ? 'series' : 'movie',
+        poster: item.cover && /^https?:/.test(item.cover.url || '') ? item.cover.url : '',
+        year: String(item.releaseDate || '').slice(0, 4),
+        genre: String(item.genre || ''), country: String(item.countryName || ''),
+        rating: String(item.imdbRatingValue || ''),
+        detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
+      });
+    }
+    return out;
+  }
+  async function adultSearch(query, page) {
+    await mobileToken();
+    const data = await mobileData('/wefeed-mobile-bff/subject-api/search', {
+      method: 'POST', adult: true,
+      body: JSON.stringify({ page, perPage: 50, keyword: query }),
+    });
+    return adultItems(deepSubjects(data));
+  }
+  async function adultCatalog(page) {
+    await mobileToken();
+    const raw = [];
+    const tab = await mobileData(
+      `/wefeed-mobile-bff/tab-operating?page=1&pageSize=24&tabId=9`,
+      { adult: true }).catch(() => null);
+    if (tab) {
+      raw.push(...deepSubjects(tab));
+      const codes = []; const seenCode = new Set();
+      const walk = (node, depth = 0) => {
+        if (!node || depth > 8 || codes.length >= 6) return;
+        if (Array.isArray(node)) { node.forEach((x) => walk(x, depth + 1)); return; }
+        if (typeof node !== 'object') return;
+        const code = node.tabCode || node.opCode;
+        if (typeof code === 'string' && code && !seenCode.has(code)) {
+          seenCode.add(code); codes.push(code);
+        }
+        Object.values(node).forEach((x) => walk(x, depth + 1));
+      };
+      walk(tab);
+      const lists = await Promise.all(codes.map((tabCode) =>
+        mobileData('/wefeed-mobile-bff/operating-module/item-list', {
+          method: 'POST', adult: true,
+          body: JSON.stringify({ tabId: 9, tabCode, page, perPage: 50 }),
+        }).then((d) => deepSubjects(d)).catch(() => [])));
+      for (const list of lists) raw.push(...list);
+    }
+    const items = adultItems(raw);
+    if (page === 1 || !items.length) {
+      const extra = await Promise.all(
+        ['hentai', 'vivamax', 'ullu', 'erotic'].map((q) =>
+          adultSearch(q, page).catch(() => [])));
+      const seen = new Set(items.map((x) => x.id));
+      for (const list of extra) for (const item of list) {
+        if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
+      }
+    }
+    if (!items.length) {
+      throw new Error('katalog 18+ kosong dari browser juga');
+    }
+    return items;
+  }
+
   const provider = { id: 'moviebox', name: 'MovieBox', sources,
+    adultCatalog, adultSearch,
     setRoomToken: (token) => { roomToken = String(token || ''); },
     _test: { md5Hex, xClientToken, xTrSignature } };
   if (window.Providers) window.Providers.register(provider);
