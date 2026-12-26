@@ -649,10 +649,10 @@ async function loadProviders() {
 
 let adultMode = false;
 const ADULT_SECTIONS = [
-  ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
+  ['adult:9', '🔞 Midnight'], ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
   ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],
   ['uncensored', '🔞 Uncensored'], ['sex', '🔞 Sex'],
-  ['midnight', '🔞 Midnight'], ['anime hentai', '🔞 Anime Hentai'],
+  ['anime hentai', '🔞 Anime Hentai'],
 ];
 function renderAdultSections() {
   const box = $('sections');
@@ -665,13 +665,16 @@ function renderAdultSections() {
     btn.addEventListener('click', () => {
       box.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
-      browseMode = { kind: 'search', key: query, name, page: 1,
-        providerId: activeProviderId, adult: true };
+      browseMode = query === 'adult:9'
+        ? { kind: 'section', key: query, name, page: 1,
+            providerId: activeProviderId, adult: true }
+        : { kind: 'search', key: query, name, page: 1,
+            providerId: activeProviderId, adult: true };
       loadBrowse(false);
     });
     box.appendChild(btn);
   });
-  browseMode = { kind: 'search', key: ADULT_SECTIONS[0][0],
+  browseMode = { kind: 'section', key: ADULT_SECTIONS[0][0],
     name: ADULT_SECTIONS[0][1], page: 1, providerId: activeProviderId,
     adult: true };
   loadBrowse(false);

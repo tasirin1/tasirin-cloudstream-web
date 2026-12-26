@@ -544,7 +544,25 @@ async function mobileSearch(query, page = 1, adult = false) {
 }
 
 
+function deepSubjects(node, out = [], depth = 0) {
+  if (!node || depth > 8 || out.length > 500) return out;
+  if (Array.isArray(node)) {
+    for (const item of node) deepSubjects(item, out, depth + 1);
+  } else if (typeof node === 'object') {
+    if (node.subjectId && (node.title || node.name)) out.push(node);
+    for (const value of Object.values(node)) deepSubjects(value, out, depth + 1);
+  }
+  return out;
+}
+
 async function home(sectionKey, page = 1) {
+  if (sectionKey === 'adult:9') {
+    // Tab Midnight 18+ MovieBox = tabId 9 di tab-operating.
+    const data = await dataOf(
+      `/wefeed-mobile-bff/tab-operating?page=${page}&pageSize=24&tabId=9`,
+      { adult: true });
+    return toItems(deepSubjects(data), { adult: true });
+  }
   if (sectionKey && !SECTIONS.some(([key]) => key === sectionKey)) {
     throw new Error('section tidak dikenal');
   }
