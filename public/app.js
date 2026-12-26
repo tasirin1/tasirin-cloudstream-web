@@ -127,13 +127,12 @@ function saveHistory(item) {
   renderHistory();
 }
 function renderHistory() {
-  const box = $('history-box');
   const grid = $('history-grid');
-  if (!box || !grid) return;
+  if (!grid) return;
   let list = [];
   try { list = JSON.parse(localStorage.getItem('history') || '[]'); } catch { list = []; }
   list = Array.isArray(list) ? list.filter((x) => x && x.detailPath && x.title) : [];
-  box.classList.toggle('hidden', !list.length);
+  $('history-empty').classList.toggle('hidden', Boolean(list.length));
   grid.innerHTML = '';
   for (const item of list) grid.appendChild(movieCard(item));
 }
@@ -534,9 +533,11 @@ let browseMode = { kind: 'section', key: '', name: 'Trending', page: 1 };
 
 function showView(name) {
   $('browse-view').classList.toggle('hidden', name !== 'browse');
+  $('history-view').classList.toggle('hidden', name !== 'history');
   $('detail-view').classList.toggle('hidden', name !== 'detail');
 }
 $('detail-back').addEventListener('click', () => showView('browse'));
+$('history-back').addEventListener('click', () => showView('browse'));
 
 async function loadProviders() {
   try {
@@ -964,6 +965,12 @@ $('sidebar-open').addEventListener('click', () => {
   $('sidebar-overlay').classList.remove('hidden');
 });
 $('sidebar-close').addEventListener('click', closeSidebar);
+$('open-history').addEventListener('click', () => {
+  closeSidebar();
+  renderHistory();
+  showView('history');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
 $('sidebar-overlay').addEventListener('click', closeSidebar);
 
 $('sync-play').addEventListener('click', () => {

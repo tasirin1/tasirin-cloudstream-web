@@ -306,3 +306,14 @@ test('provider custom: http dimatikan, https privat ditolak', async () => {
     { env: { ...process.env, CUSTOM_PROVIDER_URL: 'https://127.0.0.1' }, encoding: 'utf8' });
   assert.match(privOut, /tidak diizinkan/);
 });
+
+test('history: halaman sendiri lewat tombol sidebar, bukan di beranda', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync('public/index.html', 'utf8');
+  const browse = html.split('id="browse-view"')[1].split('id="history-view"')[0];
+  assert.ok(!browse.includes('history-grid'), 'history tidak di beranda');
+  assert.match(html, /id="open-history"[^>]*>🕘 History</);
+  assert.match(html, /id="history-view"/);
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /open-history.*showView\('history'\)/s);
+});

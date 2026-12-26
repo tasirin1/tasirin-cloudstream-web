@@ -6,7 +6,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasirin Streaming</title>
-<link rel="stylesheet" href="/style.css?v=0.20.21">
+<link rel="stylesheet" href="/style.css?v=0.20.22">
 <style>
 .layout,.stage,#browse-view,#detail-view,#catalog-view,.sections,.menu,#movie-grid{min-width:0!important;max-width:100%!important}
 #movie-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:.55rem}
@@ -46,6 +46,7 @@
     <div class="row chat-head"><h2>Menu</h2><button id="sidebar-close" type="button" aria-label="Tutup menu">✕</button></div>
     <p>Room <b id="room-code"></b></p>
     <p id="members" class="muted"></p>
+    <button id="open-history" type="button">🕘 History</button>
     <button id="copy-invite" type="button">🔗 Salin undangan</button>
     <button id="leave-room" type="button">🚪 Keluar room</button>
   </aside>
@@ -71,15 +72,18 @@
           <input id="search-input" placeholder="🔍 Cari film / series... mis. One Piece" autocomplete="off">
           <button type="submit" class="primary">Cari</button>
         </form>
-        <div id="history-box" class="hidden">
-          <h2>Terakhir ditonton</h2>
-          <div id="history-grid" class="movie-grid"></div>
-        </div>
         <div id="sections" class="sections"></div>
         <h2 id="browse-title">Trending</h2>
         <div id="movie-grid" class="movie-grid"></div>
         <p id="browse-error" class="error"></p>
         <button id="load-more" type="button" class="hidden">Muat lagi</button>
+      </section>
+
+      <section id="history-view" class="hidden">
+        <button id="history-back" type="button">← Kembali</button>
+        <h2>Riwayat tontonan</h2>
+        <p id="history-empty" class="muted hidden">Belum ada tontonan. Film yang kamu putar bakal muncul di sini.</p>
+        <div id="history-grid" class="movie-grid"></div>
       </section>
 
       <section id="detail-view" class="hidden">
@@ -102,8 +106,8 @@
 
 <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" integrity="sha384-9v3HcdYrO3D+OPDTjZ40RXocgE4GtXVCd3/mCS62JsM93JXgI1afJVuwjFvsu6ni" crossorigin="anonymous"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js" integrity="sha384-fl7i8WZxcPlF9b1503+Gm+izr/2hpilydj0i/DlQTIafROZ1NP4rAWjyl6p3s1ev" crossorigin="anonymous"></script>
-<script src="/provider-registry.js?v=0.20.21"></script>
-<script src="/moviebox-client.js?v=0.20.21"></script>
-<script src="/app.js?v=0.20.21"></script>
+<script src="/provider-registry.js?v=0.20.22"></script>
+<script src="/moviebox-client.js?v=0.20.22"></script>
+<script src="/app.js?v=0.20.22"></script>
 </body>
 </html>
