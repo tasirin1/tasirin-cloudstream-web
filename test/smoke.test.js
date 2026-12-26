@@ -388,3 +388,10 @@ test('semua tombol dikecilkan', () => {
   assert.match(css, /Semua tombol dikecilkan/);
   assert.match(css, /button\{padding:\.22rem \.6rem;font-size:\.78rem;min-height:32px\}/);
 });
+
+test('bagian atas beranda rapi dan ringkas', () => {
+  const css = require('fs').readFileSync('public/style.css', 'utf8');
+  assert.match(css, /Rapikan bagian atas beranda/);
+  assert.match(css, /#provider-select\{background:#171d33/);
+  assert.match(css, /#search-input\{height:36px/);
+});
