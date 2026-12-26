@@ -473,13 +473,11 @@ window.MovieBoxClient = (() => {
         headers: headers || null });
       return true;
     };
-    // 1. API mobile langsung dari browser pengguna (IP wilayah diterima).
+    // 1. Server dulu (MovieBoxWeb = jalur web asli, film penuh).
+    // API mobile visitor bisa memberi pratinjau terbatas 15 menit
+    // untuk judul berbayar, jadi hanya cadangan bila server kosong.
     if (isCurrent()) window.MovieBoxClient.lastCaptions = [];
-    await mobileSources(wanted, se, ep, add, ctx).catch(() => null);
-    if (!isCurrent()) return out;
-    ctx.diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
-    // 2. Server (MovieBoxWeb + header signCookie lewat proksi).
-    if (!out.length) {
+    {
       try {
         const data = await fetch(
           `/api/provider/moviebox/sources?id=${encodeURIComponent(id)}` +
@@ -501,6 +499,12 @@ window.MovieBoxClient = (() => {
       } catch { /* lanjut H5 */ }
       ctx.diag.push(`server:${out.length}`);
       if (!isCurrent()) return out;
+    }
+    // 2. API mobile langsung dari browser pengguna (cadangan).
+    if (!out.length) {
+      await mobileSources(wanted, se, ep, add, ctx).catch(() => null);
+      if (!isCurrent()) return out;
+      ctx.diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
     }
     // 3. API web H5 lama.
     if (!out.length) {
