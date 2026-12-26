@@ -473,11 +473,29 @@ window.MovieBoxClient = (() => {
         headers: headers || null });
       return true;
     };
-    // 1. Server dulu (MovieBoxWeb = jalur web asli, film penuh).
-    // API mobile visitor bisa memberi pratinjau terbatas 15 menit
-    // untuk judul berbayar, jadi hanya cadangan bila server kosong.
+    // 1. API web H5 dari browser pengguna dulu: web asli memberi
+    // film penuh dari IP pengguna, sedangkan jalur server/mobile
+    // bisa kena pratinjau terbatas 15 menit untuk judul terkunci.
     if (isCurrent()) window.MovieBoxClient.lastCaptions = [];
-    {
+    for (const dub of wanted) {
+      if (!isCurrent()) return out;
+      const slug = dub.detailPath || (slugVerified ? detailPath : '');
+      if (!slug) continue;
+      const streams = await playStreams(dub.id, slug, se, ep, ctx)
+        .catch(() => []);
+      for (const stream of streams.filter(Boolean)) {
+        const qualities = String(stream.resolutions || '').split(',')
+          .map((q) => parseInt(q, 10)).filter((q) => q > 0);
+        for (const quality of qualities.length ? qualities : [0]) {
+          add(stream.url, quality, dub.label, stream.codecName || '');
+        }
+      }
+      if (out.length) break;
+    }
+    ctx.diag.push(`web:${out.length}`);
+    if (!isCurrent()) return out;
+    // 2. Server (MovieBoxWeb + proksi) bila browser kosong.
+    if (!out.length) {
       try {
         const data = await fetch(
           `/api/provider/moviebox/sources?id=${encodeURIComponent(id)}` +
@@ -500,27 +518,11 @@ window.MovieBoxClient = (() => {
       ctx.diag.push(`server:${out.length}`);
       if (!isCurrent()) return out;
     }
-    // 2. API mobile langsung dari browser pengguna (cadangan).
+    // 3. API mobile langsung dari browser pengguna (cadangan).
     if (!out.length) {
       await mobileSources(wanted, se, ep, add, ctx).catch(() => null);
       if (!isCurrent()) return out;
       ctx.diag.push(`token:${mobileBearer ? 'ya' : 'tidak'} mobile:${out.length}`);
-    }
-    // 3. API web H5 lama.
-    if (!out.length) {
-      for (const dub of wanted) {
-        if (!isCurrent()) return out;
-        const slug = dub.detailPath || (slugVerified ? detailPath : '');
-        if (!slug) continue;
-        const streams = await playStreams(dub.id, slug, se, ep, ctx);
-        for (const stream of streams.filter(Boolean)) {
-          const qualities = String(stream.resolutions || '').split(',')
-            .map((q) => parseInt(q, 10)).filter((q) => q > 0);
-          for (const quality of qualities.length ? qualities : [0]) {
-            add(stream.url, quality, dub.label, stream.codecName || '');
-          }
-        }
-      }
     }
     if (!isCurrent()) return out;
     ctx.diag.push(`akhir:${out.length} sub:${ctx.captions.length}`);
