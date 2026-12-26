@@ -13,7 +13,7 @@ module.exports = {
   sections: () => moviebox.SECTIONS.map(([key, name]) => ({ key, name })),
   home: (section, page) => moviebox.home(section, page),
   search: (query, page, adult) => moviebox.search(query, page, adult),
-  detail: (detailPath) => moviebox.detail(detailPath),
+  detail: (detailPath, adult) => moviebox.detail(detailPath, adult),
   // loadLinks ala CloudStream: daftar sumber putar + header-nya.
   loadLinks: (id, detailPath, se, ep, adult) =>
     moviebox.sources(id, detailPath, se, ep, adult),

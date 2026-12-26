@@ -53,7 +53,7 @@ function parseDetail(html, detailPath) {
 function parseSources(html) {
   const headers = { Referer: `${BASE}/`, 'User-Agent': UA };
   const out = []; const seen = new Set();
-  const re = /https:\/\/www\.porntrex\.com\/get_file\/[^"']+?\/(\d+)(?:_(\d+)p)?\.mp4\//g;
+  const re = /https:\/\/www\.porntrex\.com\/get_file\/[^"']{1,300}?\/(\d+)(?:_(\d+)p)?\.mp4\//g;
   let m;
   while ((m = re.exec(html))) {
     const url = unescapeUrl(m[0]);

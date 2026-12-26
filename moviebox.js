@@ -578,13 +578,13 @@ const textOf = (value) => (typeof value === 'string' ||
   typeof value === 'number' ? String(value) : '');
 const isAdultSubject = (x) => Boolean(x && (x.isPornographic ||
   /\badult\b/i.test(textOf(x.genre)) ||
-  /\b18\+\b/.test(textOf(x.title || x.name))));
+  /(?:^|\s)18\+(?=\s|$|[^\w])/.test(textOf(x.title || x.name))));
 function allowedContent(item, strictWestern = false, adult = false, allowIndia = false) {
   const title = textOf(item.title || item.name).trim();
   if (!title || (!adult && item.isPornographic)) return false;
   const country = textOf(item.countryName).trim().toLowerCase();
   const hay = `${title} ${country} ${textOf(item.genre)}`.toLowerCase();
-  if (!adult && (['porn', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w)) || /\bxxx\b/.test(hay) || /\badult\b/.test(textOf(item.genre).toLowerCase()) || /\b18\+\b/.test(hay))) return false;
+  if (!adult && (['porn', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w)) || /\bxxx\b/.test(hay) || /\badult\b/.test(textOf(item.genre).toLowerCase()) || /(?:^|\s)18\+(?=\s|$|[^\w])/.test(hay))) return false;
   const indiaJunk = ['india', 'pakistan', 'bangladesh', 'nepal', 'sri lanka', 'bollywood',
     'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'punjabi', 'bhojpuri', 'marathi', 'gujarati'];
   if (!adult && !allowIndia && indiaJunk.some((w) => hay.includes(w))) return false;
@@ -613,7 +613,7 @@ function toItem(item, { filterContent = true, strictWestern = false, adult = fal
     // Detail API mobile dikunci subjectId; slug asli baru diketahui dari
     // detailUrl sesudah detail dimuat, jadi kunci item = id.
     detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
-    adult: Boolean(adult || item.isPornographic || /\badult\b/i.test(textOf(item.genre)) || /\b18\+\b/.test(title)), provider: 'moviebox',
+    adult: Boolean(adult || item.isPornographic || /\badult\b/i.test(textOf(item.genre)) || /(?:^|\s)18\+(?=\s|$|[^\w])/.test(title)), provider: 'moviebox',
   };
 }
 
@@ -642,8 +642,8 @@ function dubsOf(data) {
   })).filter((d) => d.id);
 }
 
-async function mobileDetail(id) {
-  const root = await request(`/wefeed-mobile-bff/subject-api/get?subjectId=${encodeURIComponent(id)}`);
+async function mobileDetail(id, adult = false) {
+  const root = await request(`/wefeed-mobile-bff/subject-api/get?subjectId=${encodeURIComponent(id)}`, { adult });
   return (root && (root.data || root.subject)) || {};
 }
 
@@ -857,10 +857,10 @@ async function search(query, page = 1, adult = false) {
 
 // detailPath di sini = subjectId (kunci item dari home/search). Slug lama
 // tidak bisa dibuka API mobile, jadi ditolak jelas, bukan diam-diam kosong.
-async function mobileDetailFull(detailPath) {
+async function mobileDetailFull(detailPath, adult = false) {
   const id = String(detailPath || '').trim();
   if (!/^\d+$/.test(id)) throw new Error('detail butuh subjectId, muat ulang daftar filmnya');
-  const data = await mobileDetail(id);
+  const data = await mobileDetail(id, adult);
   if (!data || (!data.title && !data.name && !data.subjectId)) {
     throw new Error('Detail MovieBox kosong (API mobile menolak IP server?)');
   }
@@ -872,7 +872,7 @@ async function mobileDetailFull(detailPath) {
     const seen = new Set();
     const addSeasonInfo = async (sid) => {
       const info = await dataOf(
-        `/wefeed-mobile-bff/subject-api/season-info?subjectId=${encodeURIComponent(sid)}`).catch(() => null);
+        `/wefeed-mobile-bff/subject-api/season-info?subjectId=${encodeURIComponent(sid)}`, { adult }).catch(() => null);
       for (const season of (Array.isArray(info && info.seasons) ? info.seasons : []).filter(Boolean)
         .slice(0, 100)) {
         if (episodes.length >= 5000) break;
@@ -901,7 +901,7 @@ async function mobileDetailFull(detailPath) {
     }
     if (!episodes.length) {
       const res = await dataOf(
-        `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(id)}&se=1&ep=1`).catch(() => null);
+        `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(id)}&se=1&ep=1`, { adult }).catch(() => null);
       for (const item of (Array.isArray(res && res.list) ? res.list : []).filter(Boolean)
         .slice(0, 5000)) {
         const rawEp = item.episode || item.ep || 0;
@@ -937,12 +937,12 @@ async function mobileDetailFull(detailPath) {
 }
 
 
-async function detail(detailPath) {
-  return withDeadline(20000, () => detailInner(detailPath));
+async function detail(detailPath, adult = false) {
+  return withDeadline(20000, () => detailInner(detailPath, adult));
 }
-async function detailInner(detailPath) {
+async function detailInner(detailPath, adult = false) {
   if (/^\d+$/.test(String(detailPath || '').trim())) {
-    return mobileDetailFull(detailPath);
+    return mobileDetailFull(detailPath, adult);
   }
   const data = await h5Request(`/wefeed-h5api-bff/detail?detailPath=${encodeURIComponent(detailPath)}`, { refererPath: `movies/${encodeURIComponent(detailPath)}` });
   const subject = (data && data.subject) || {};
@@ -1073,8 +1073,8 @@ async function sources(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
 }
 async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
   const h5 = detailPath && !/^\d+$/.test(String(detailPath))
-    ? await detail(detailPath).catch(() => null) : null;
-  const info = await mobileDetail(id).catch(() => ({}));
+    ? await detail(detailPath, adultAllowed).catch(() => null) : null;
+  const info = await mobileDetail(id, adultAllowed).catch(() => ({}));
   // id dan detailPath wajib judul yang sama/dub-nya: cek dewasa
   // tidak boleh pada judul normal sementara sumber judul lain.
   if (h5 && h5.id && String(h5.id) !== String(id) &&
@@ -1166,7 +1166,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
     if (deadlineExpired()) break;
     const collect = async (s, e) => {
       const play = await dataOf(
-        `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`
+        `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`, { adult: adultAllowed }
       ).catch(() => null);
       const streams = Array.isArray(play && play.streams) ? play.streams
         : Array.isArray(play && play.data && play.data.streams) ? play.data.streams : [];
@@ -1201,7 +1201,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   for (const dub of wanted) {
     if (deadlineExpired()) break;
     const res = await dataOf(
-      `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`
+      `/wefeed-mobile-bff/subject-api/resource/v2?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}`, { adult: adultAllowed }
     ).catch(() => null);
     const list = (Array.isArray(res && res.list) ? res.list : []).filter(Boolean).slice(0, 100);
     const codes = [se * 10000 + ep, se * 100 + ep];

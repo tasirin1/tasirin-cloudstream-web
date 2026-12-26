@@ -417,8 +417,14 @@ function rewriteDashManifest(text, base) {
       const end = src.indexOf(']]>', lt);
       i = end < 0 ? src.length : end + 3; continue;
     }
-    const gt = src.indexOf('>', lt);
-    if (gt < 0) break; // tag tak tertutup: buang sisa
+    let gt = -1; let quote = '';
+    for (let j = lt + 1; j < src.length; j++) {
+      const c = src[j];
+      if (quote) { if (c === quote) quote = ''; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '>') { gt = j; break; }
+    }
+    if (gt < 0) break;
     let tag = src.slice(lt, gt + 1);
     const nameM = /^<\/?\s*([A-Za-z][\w:-]*)/.exec(tag);
     const name = nameM ? nameM[1].toLowerCase() : '';
@@ -442,11 +448,11 @@ function rewriteDashManifest(text, base) {
       } else i = gt + 1;
       continue;
     }
-    tag = tag.replace(/(media|initialization|sourceURL)\s*=\s*(["'])([^"']{0,600})\2/g,
+    tag = tag.replace(/(media|initialization|sourceURL|xlink:href|href)\s*=\s*(["'])([^"']{0,4000})\2/g,
       (m, attr, q, val) => {
         const dec = val.replace(/&#x([0-9a-f]+);/gi, (x,h)=>String.fromCharCode(parseInt(h,16)))
           .replace(/&#(\d+);/g, (x,d)=>String.fromCharCode(Number(d)))
-          .replace(/&amp;/g,'&').replace(/\\/g,'/');
+          .replace(/&amp;/g,'&').replace(/\\/g,'/').trim();
         if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(dec) || dec.startsWith('/')) {
           const file = dec.split('/').filter(Boolean).pop() || '';
           return `${attr}=${q}${base}${file}${q}`;
@@ -475,7 +481,7 @@ function createAppServer(options = {}) {
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:",
         "media-src 'self' blob:",
-        "connect-src 'self' ws: wss:",
+        "connect-src 'self' ws: wss: https://movie-box.co https://h5-api.aoneroom.com https://api.inmoviebox.com https://api7.aoneroom.com https://api6.aoneroom.com https://api5.aoneroom.com https://api4sg.aoneroom.com https://api4.aoneroom.com https://apig.inmoviebox.com https://apii.inmoviebox.com",
         "frame-ancestors 'none'",
       ].join('; ')
     );
@@ -938,7 +944,7 @@ function createAppServer(options = {}) {
     if (!detailPath) throw new Error('detailPath kosong');
     return cached(JSON.stringify([provider.id,'detail',req.query.adult==='1',detailPath]), 10 * 60 * 1000,
       async () => {
-        const detail = await provider.detail(detailPath) || {};
+        const detail = await provider.detail(detailPath, req.query.adult === '1') || {};
         if (detail.adult && req.query.adult !== '1') {
           throw new Error('detail 18+ hanya di Mode 18+');
         }
@@ -976,7 +982,7 @@ function createAppServer(options = {}) {
       }
       existing.lastUsed = Date.now();
       if (parentUrl) existing.parentUrl = String(parentUrl);
-      existing.expires = Date.now() + 6 * 3600 * 1000;
+      existing.expires = Math.min(Date.now() + 6 * 3600 * 1000, (existing.createdAt || Date.now()) + 24 * 3600 * 1000);
       // Pindah ke ujung Map = urutan LRU tanpa sort.
       streamRegistry.delete(existingId);
       streamRegistry.set(existingId, existing);
@@ -987,8 +993,10 @@ function createAppServer(options = {}) {
       parentUrl: String(parentUrl || ''),
       expires: Date.now() + 6 * 3600 * 1000, lastUsed: Date.now() });
     streamByKey.set(key, id);
-    if (streamRegistry.size > 6000) {
+    if (streamRegistry.size > 12000) {
+      let scanned = 0;
       for (const [k, value] of streamRegistry) {
+        if (++scanned > 200) break;
         if (value.expires < Date.now()) {
           streamRegistry.delete(k);
           if (streamByKey.get(value.key) === k) streamByKey.delete(value.key);
@@ -996,15 +1004,8 @@ function createAppServer(options = {}) {
       }
       // Urutan Map = LRU (registrasi/pemakaian memindah ke ujung),
       // jadi eviction cukup ambil dari depan, tanpa sort tiap kali.
-      while (streamRegistry.size > 6000) {
-        let k = null;
-        for (const [kk, vv] of streamRegistry) {
-          if (Date.now() - (vv.lastUsed || 0) > 10 * 60 * 1000) { k = kk; break; }
-        }
-        if (!k) {
-          if (streamRegistry.size <= 12000) break;
-          k = streamRegistry.keys().next().value; // cap keras anti memory-DoS
-        }
+      while (streamRegistry.size > 12000) {
+        const k = streamRegistry.keys().next().value; // cap keras O(1)
         const value = streamRegistry.get(k);
         streamRegistry.delete(k);
         if (value && streamByKey.get(value.key) === k) {
@@ -2153,7 +2154,7 @@ function createAppServer(options = {}) {
           const registeredStream = streamId && streamRegistry.get(streamId);
           if (!proxyPath || !registeredStream ||
               registeredStream.expires < Date.now()) return;
-          registeredStream.expires = Date.now() + 6 * 3600 * 1000;
+          registeredStream.expires = Math.min(Date.now() + 6 * 3600 * 1000, (registeredStream.createdAt || Date.now()) + 24 * 3600 * 1000);
           state.url = proxyPath;
           state.title = cleanText(msg.title, 200);
           state.meta = msg.meta && typeof msg.meta === 'object' ? {

@@ -1077,7 +1077,7 @@ test('audit v0.20.85 server: cap per-IP, gerbang adult, meta, log, stream', asyn
   assert.equal(stop.state.url, '');
 });
 
-test('audit v0.20.88 section adult flag, poster attr, media bersarang, sync klien', async (t) => {
+test('audit v0.20.89 section adult flag, poster attr, media bersarang, sync klien', async (t) => {
   const { posterFromBlock, parseMediaDefinitions, mediaEndpointOf } =
     require('../providers/adult-common');
   // data-src placeholder tidak menelan src asli.

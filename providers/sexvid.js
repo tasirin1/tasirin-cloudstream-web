@@ -53,7 +53,7 @@ function parseSources(html) {
   const headers = { Referer: `${BASE}/`, 'User-Agent': UA };
   const out = []; const seen = new Set();
   // v-acctoken tidak harus parameter pertama query.
-  const re = /https:\/\/www\.sexvid\.xxx\/get_file\/[^"'\s]+?\/\d+(?:_(\d+)p)?\.mp4\/?\?[^"'\s]*?\bv-acctoken=[^"'\s&]+(?:&[^"'\s]*)?/g;
+  const re = /https:\/\/www\.sexvid\.xxx\/get_file\/[^"'\s]{1,300}?\/\d+(?:_(\d+)p)?\.mp4\/?\?[^"'\s]{0,300}?\bv-acctoken=[^"'\s&]+(?:&[^"'\s]*)?/g;
   let m;
   while ((m = re.exec(html))) {
     const url = unescapeUrl(m[0]);

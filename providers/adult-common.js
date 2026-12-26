@@ -1,4 +1,16 @@
 'use strict';
+const dns = require('dns');
+const { Agent, fetch: undiciFetch } = require('undici');
+function isPrivateAddr(a){return /^(0\.|127\.|10\.|192\.168\.|169\.254\.)/.test(a)||/^172\.(1[6-9]|2\d|3[01])\./.test(a)||a==='::1'||/^f[cd]/i.test(a)||/^fe80:/i.test(a);}
+const guardedDispatcher = new Agent({ connect: { lookup(hostname, options, callback) {
+  if (typeof options === 'function') { callback = options; options = {}; }
+  dns.lookup(hostname, { all: true, verbatim: true }, (err, records) => {
+    if (err) return callback(err);
+    if (!records.length || records.some((r) => isPrivateAddr(r.address))) return callback(new Error('host tidak diizinkan'));
+    if (options && options.all) callback(null, records);
+    else callback(null, records[0].address, records[0].family);
+  });
+} } });
 // Helper bersama provider dewasa (18+): fetch terbatas host + decode.
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
@@ -30,7 +42,7 @@ async function fetchPage(base, path, allowedHosts, label) {
         !allowedHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
       throw new Error(`${label} redirect ke host lain ditolak`);
     }
-    res = await fetch(current, {
+    res = await undiciFetch(current, { dispatcher: guardedDispatcher,
       headers: { 'user-agent': UA, 'accept-language': 'id,en;q=0.8' },
       signal: AbortSignal.timeout(Math.max(1000,
         Math.min(20000, deadline - Date.now()))), redirect: 'manual',
