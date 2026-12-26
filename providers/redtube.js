@@ -41,8 +41,8 @@ function toItem(v) {
 function parseApi(text) {
   let data = {};
   try { data = JSON.parse(text); } catch { data = {}; }
-  const rows = Array.isArray(data.videos) ? data.videos : [];
-  return rows.map((r) => toItem(r.video || {})).filter(Boolean).slice(0, 60);
+  const rows = data && Array.isArray(data.videos) ? data.videos : [];
+  return rows.map((r) => toItem((r && r.video) || {})).filter(Boolean).slice(0, 60);
 }
 async function catalog(search, page) {
   const text = await apiGet(apiPath(search, page));
@@ -50,8 +50,7 @@ async function catalog(search, page) {
   if (!items.length) {
     // Diagnostik aman: tanpa isi halaman/URL bertoken.
     console.log(JSON.stringify({ event: 'redtube-empty', stage: 'api',
-      search: String(search).slice(0, 40), bytes: text.length,
-      head: text.slice(0, 80).replace(/[^\w :{}[\]",.-]/g, '') }));
+      bytes: text.length }));
   }
   return items;
 }
@@ -75,10 +74,10 @@ function parseMediaJson(text) {
   let rows = [];
   try { rows = JSON.parse(text); } catch { rows = []; }
   for (const row of Array.isArray(rows) ? rows : []) {
-    const url = String(row.videoUrl || '').replace(/\\\//g, '/');
+    const url = String((row && row.videoUrl) || '').replace(/\\\//g, '/');
     if (!/^https:\/\//.test(url) || seen.has(url)) continue;
     seen.add(url);
-    const q = Number(row.quality) || Number(row.height) || 480;
+    const q = Number(row && row.quality) || Number(row && row.height) || 480;
     out.push({ label: `RedTube ${q}p 🔞`, quality: q, codec: '',
       url, headers, via: 'redtube' });
   }
@@ -104,7 +103,7 @@ module.exports = {
       const data = JSON.parse(await apiGet(`/?${q}`));
       item = toItem(data.video || {});
     } catch { item = null; }
-    if (!item) item = { id, title: id, poster: '', year: '' };
+    if (!item) item = { id, title: id, poster: '', year: '', adult: true, provider: 'redtube', detailPath: id };
     return { ...item, description: '', genre: '🔞 18+', country: '',
       episodes: [{ se: 0, ep: 1, name: 'Putar 🔞' }] };
   },
@@ -123,8 +122,13 @@ module.exports = {
         bytes: html.length, hasMedia: html.includes('mediaDefinitions') }));
       return { sources: [], captions: [] };
     }
-    const path = endpoint.slice(EMBED.length);
-    return { sources: parseMediaJson(await embedGet(path)), captions: [] };
+    const ep = new URL(endpoint);
+    if (!(ep.hostname === 'redtube.com' ||
+        ep.hostname.endsWith('.redtube.com'))) {
+      return { sources: [], captions: [] };
+    }
+    return { sources: parseMediaJson(
+      await embedGet(ep.pathname + ep.search)), captions: [] };
   },
   _parseApi: parseApi, _mediaEndpoint: mediaEndpoint,
   _parseMediaJson: parseMediaJson, _sectionSearch: sectionSearch,

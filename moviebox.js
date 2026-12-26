@@ -543,10 +543,10 @@ function allowedContent(item, strictWestern = false, adult = false, allowIndia =
   if (!title || (!adult && item.isPornographic)) return false;
   const country = String(item.countryName || '').trim().toLowerCase();
   const hay = `${title} ${country} ${item.genre || ''}`.toLowerCase();
-  if (!adult && ['porn', 'xxx', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w))) return false;
+  if (!adult && (['porn', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w)) || /\bxxx\b/.test(hay))) return false;
   const indiaJunk = ['india', 'pakistan', 'bangladesh', 'nepal', 'sri lanka', 'bollywood',
     'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'punjabi', 'bhojpuri', 'marathi', 'gujarati'];
-  if (!allowIndia && indiaJunk.some((w) => hay.includes(w))) return false;
+  if (!adult && !allowIndia && indiaJunk.some((w) => hay.includes(w))) return false;
   if (!country) return true;
   if (strictWestern) return [...WESTERN_COUNTRIES].some((c) => country === c || country.includes(c));
   return true;
@@ -569,6 +569,7 @@ function toItem(item, { filterContent = true, strictWestern = false, adult = fal
     // Detail API mobile dikunci subjectId; slug asli baru diketahui dari
     // detailUrl sesudah detail dimuat, jadi kunci item = id.
     detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
+    adult: Boolean(adult || item.isPornographic), provider: 'moviebox',
   };
 }
 

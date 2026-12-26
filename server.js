@@ -81,6 +81,7 @@ function isPrivateHost(hostname) {
     host.endsWith('.local') || host === '::1' || host === '::' ||
     host.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
+    /^::[0-9a-f]{1,4}:/.test(host) || host.startsWith('2002:') ||
     host.startsWith('192.0.0.') || /^(24\d|25[0-5])\./.test(host) ||
     /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|198\.1[89]\.|192\.88\.99\.)/.test(host) ||
     host.startsWith('2001:db8:') || /^fe[c-f][0-9a-f]:/.test(host) ||
@@ -359,6 +360,7 @@ function createAppServer(options = {}) {
       next();
       return;
     }
+    res.setHeader('Cache-Control', 'private, no-store');
     const started = Date.now();
     res.on('finish', () => {
       logEvent('http', {
@@ -386,6 +388,8 @@ function createAppServer(options = {}) {
     console.log(`[log] ${JSON.stringify(record)}`);
     return record;
   }
+  const roomLogId = (code) => crypto.createHash('sha256')
+    .update(String(code || '')).digest('hex').slice(0, 8);
   function hostOf(url) {
     try { return new URL(url).hostname; } catch { return ''; }
   }
@@ -534,7 +538,7 @@ function createAppServer(options = {}) {
       })).filter((x) => x.ok || x.fail || x.missing);
     if (batches.length) {
       logEvent('thumbnail-client', {
-        room: req.roomToken.room,
+        room: roomLogId(req.roomToken.room),
         ok: batches.reduce((n, x) => n + x.ok, 0),
         fail: batches.reduce((n, x) => n + x.fail, 0),
         missing: batches.reduce((n, x) => n + x.missing, 0),
@@ -610,16 +614,11 @@ function createAppServer(options = {}) {
       const hits = (movieNewKeysByIp.get(ip) || [])
         .filter((at) => nowKeys - at < 60000);
       if (hits.length >= 60) store = false;
+      // Jatah dibakar sinkron di awal: 300 request unik paralel
+      // tidak lagi semuanya lolos cek jatah yang sama.
+      if (store) hits.push(nowKeys);
       movieNewKeysByIp.set(ip, hits);
-      // Jatah hanya dibakar sesudah fn() sukses: error upstream
-      // tidak menghukum pengguna sah.
-      recordNewKey = () => {
-        const at = Date.now();
-        const fresh = (movieNewKeysByIp.get(ip) || [])
-          .filter((x) => at - x < 60000);
-        fresh.push(at);
-        movieNewKeysByIp.set(ip, fresh);
-      };
+      recordNewKey = null;
       if (movieNewKeysByIp.size > 5000) {
         for (const [k, v] of movieNewKeysByIp) {
           if (!v.length || nowKeys - v[v.length - 1] > 60000) {
@@ -734,7 +733,12 @@ function createAppServer(options = {}) {
     rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => ({ sections: (await providerOf(req).sections() || []).slice(0, 50) })));
   app.get(['/api/movie/home', '/api/provider/:provider/home'], rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => {
     const provider = providerOf(req);
-    const section = cleanText(req.query.section, 80) || (await provider.sections())[0].key;
+    const firstSection = ((await provider.sections()) || [])[0];
+    const section = cleanText(req.query.section, 80) ||
+      (firstSection && firstSection.key) || '';
+    if (/^adult:/.test(section) && req.query.adult !== '1') {
+      throw new Error('section 18+ hanya di Mode 18+');
+    }
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     return cached(`${provider.id}:home:${section}:${page}`, 5 * 60 * 1000, async () => ({
       items: (await provider.home(section, page) || []).slice(0, 100),
@@ -795,7 +799,7 @@ function createAppServer(options = {}) {
       parentUrl: String(parentUrl || ''),
       expires: Date.now() + 6 * 3600 * 1000, lastUsed: Date.now() });
     streamByKey.set(key, id);
-    if (streamRegistry.size > 2000) {
+    if (streamRegistry.size > 6000) {
       for (const [k, value] of streamRegistry) {
         if (value.expires < Date.now()) {
           streamRegistry.delete(k);
@@ -804,7 +808,7 @@ function createAppServer(options = {}) {
       }
       // Urutan Map = LRU (registrasi/pemakaian memindah ke ujung),
       // jadi eviction cukup ambil dari depan, tanpa sort tiap kali.
-      while (streamRegistry.size > 2000) {
+      while (streamRegistry.size > 6000) {
         const k = streamRegistry.keys().next().value;
         const value = streamRegistry.get(k);
         streamRegistry.delete(k);
@@ -824,7 +828,7 @@ function createAppServer(options = {}) {
   function headersForHost(headers, fromUrl, toUrl) {
     // Segmen sibling se-registrable-domain tetap butuh cookie/sign
     // header playlist induknya, sama seperti host yang sama persis.
-    if (hostOf(fromUrl) === hostOf(toUrl) || proxyHostAllowed(hostOf(toUrl)) ||
+    if (hostOf(fromUrl) === hostOf(toUrl) ||
         sameRegistrableDomain(fromUrl, toUrl)) {
       return headers || {};
     }
@@ -1081,16 +1085,21 @@ function createAppServer(options = {}) {
         return res.send(cachedPoster.buf);
       }
       if (!isHttpUrl(url) || url.length > 2000 ||
-          isPrivateHost(hostOf(url))) {
+          isPrivateHost(hostOf(url)) || !proxyHostAllowed(hostOf(url))) {
         notePoster(host, 'invalid', { reason: 'invalid-url',
           durationMs: Date.now() - started });
         return res.status(400).json({ error: 'poster tidak valid' });
       }
       // Negative-cache singkat: poster yang baru gagal tidak
       // ditembak ulang beruntun oleh retry klien/grid berikutnya.
-      if ((posterFailUntil.get(url) || 0) > Date.now() && !cachedPoster) {
-        notePoster(host, 'negative', { reason: 'negative-cache',
-          durationMs: Date.now() - started });
+      if ((posterFailUntil.get(url) || 0) > Date.now()) {
+        notePoster(host, cachedPoster ? 'stale' : 'negative',
+          { reason: 'negative-cache', durationMs: Date.now() - started });
+        if (cachedPoster) {
+          res.set('content-type', cachedPoster.type);
+          res.set('cache-control', 'no-cache');
+          return res.send(cachedPoster.buf);
+        }
         return res.status(502).json({ error: 'poster gagal' });
       }
       // Dedupe in-flight: permintaan kembar berbagi satu fetch,
@@ -1199,7 +1208,7 @@ function createAppServer(options = {}) {
         return {
           label: cleanText(s.label, 60),
           quality: Math.max(0, parseInt(s.quality, 10) || 0),
-          codec: s.codec,
+          codec: cleanText(s.codec, 30),
           via: cleanText(s.via, 30) || 'mobile',
           // Sumber rute ini sudah terdaftar di proksi server (url
           // /api/stream/...): klien jangan mendaftarkannya lagi ke
@@ -1392,7 +1401,9 @@ function createAppServer(options = {}) {
             }
           } catch { /* abaikan */ }
           reader.cancel().catch(() => {});
-          record.bodySnippet = Buffer.concat(chunks).toString('utf8').slice(0, 500);
+          record.bodySnippet = Buffer.concat(chunks).toString('utf8')
+            .replace(/https?:\/\/\S+/g, '[url]')
+            .replace(/[A-Za-z0-9_-]{32,}/g, '[token]').slice(0, 500);
         }
         noteStream(record);
         return upstream;
@@ -1480,7 +1491,7 @@ function createAppServer(options = {}) {
       const lines = text.split('\n');
       const segmentTotal = lines
         .filter((line) => line.trim() && !line.trim().startsWith('#')).length;
-      if (lines.length > 10000 || segmentTotal > 5000) {
+      if (lines.length > 6000 || segmentTotal > 2500) {
         res.status(502).type('text/plain').send('Playlist terlalu panjang.');
         return;
       }
@@ -1779,7 +1790,7 @@ function createAppServer(options = {}) {
           { type: 'chat', message: { system: true, text: `${name} bergabung`, at: Date.now() } },
           ws
         );
-        logEvent('room-join', { room: code, name, members: room.members.size });
+        logEvent('room-join', { room: roomLogId(code), name, members: room.members.size });
         return;
       }
 
@@ -1873,6 +1884,8 @@ function createAppServer(options = {}) {
             ext: cleanText(msg.meta.ext, 10),
             captionUrl: safeCaptionUrl(msg.meta.captionUrl),
             captionLang: cleanText(msg.meta.captionLang, 40),
+            adult: msg.meta.adult === true,
+            provider: cleanText(msg.meta.provider, 40),
             mode: 'proksi',
           } : null;
           room.hostId = joined.id;
@@ -1909,8 +1922,10 @@ function createAppServer(options = {}) {
         state.by = name;
         if (msg.action !== 'anchor') {
           logEvent('room-sync', {
-            room: room.code, name, action: msg.action,
-            title: cleanText(state.title, 80), position: Math.round(state.position),
+            room: roomLogId(room.code), name, action: msg.action,
+            title: state.meta && state.meta.adult ? '[18+]'
+              : cleanText(state.title, 80),
+            position: Math.round(state.position),
             ...(state.meta ? { label: state.meta.label, quality: state.meta.quality, mode: state.meta.mode } : {}),
           });
         }
@@ -1925,7 +1940,7 @@ function createAppServer(options = {}) {
       if (!joined) return;
       const { room, id, name, roomToken } = joined;
       if (roomToken) roomTokens.delete(roomToken);
-      logEvent('room-leave', { room: room.code, name, members: room.members.size - 1 });
+      logEvent('room-leave', { room: roomLogId(room.code), name, members: room.members.size - 1 });
       room.members.delete(id);
       if (room.members.size === 0) {
         rooms.delete(room.code);

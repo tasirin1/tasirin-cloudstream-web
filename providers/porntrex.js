@@ -2,7 +2,7 @@
 // Provider PornTrex (18+), layout sama XVideos. detailPath="<id>~<slug>".
 // Trending /most-popular/, kategori/cari /search/<kata>/, sumber MP4
 // get_file per kualitas (terverifikasi 2026-12-26 Range 206).
-const { UA, decodeEntities, fetchPage, pageOf } = require('./adult-common');
+const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
 const BASE = 'https://www.porntrex.com';
 const HOSTS = ['www.porntrex.com', 'porntrex.com'];
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -18,7 +18,8 @@ function sectionPath(key, page) {
       !CATS.includes(String(key).replace(/-/g, ' '))) {
     return p === 1 ? '/most-popular/' : `/most-popular/${p}/`;
   }
-  return `/search/${encodeURIComponent(String(key).replace(/-/g, ' '))}/`;
+  const q = encodeURIComponent(String(key).replace(/-/g, ' '));
+  return p === 1 ? `/search/${q}/` : `/search/${q}/${p}/`;
 }
 const get = (path) => fetchPage(BASE, path, HOSTS, 'porntrex');
 function parseList(html) {
@@ -29,8 +30,7 @@ function parseList(html) {
     const slug = link[2].replace(/[^A-Za-z0-9._~-]/g, '').slice(0, 150) || 'video';
     const title = decodeEntities((/alt="([^"]*)"/i.exec(block) || [])[1] || slug);
     if (!title) continue;
-    let poster = ((/data-src="(\/\/[^"]+\.jpg[^"]*)"/i.exec(block) || [])[1] || '');
-    if (poster) poster = `https:${poster.replace(/&amp;/g, '&')}`;
+    const poster = posterFromBlock(block);
     const dur = (/class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(block) || [])[1] || '';
     seen.add(link[1]);
     items.push({ id: link[1], title, poster, year: decodeEntities(dur),
@@ -74,8 +74,9 @@ module.exports = {
   adult: true,
   sections: async () => SECTIONS.map(([key, name]) => ({ key, name })),
   home: async (section, page) => parseList(await get(sectionPath(section, page))),
-  search: async (query) => parseList(await get(
-    `/search/${encodeURIComponent(String(query || '').slice(0, 100))}/`)),
+  search: async (query, page) => { const p = pageOf(page);
+    const q = encodeURIComponent(String(query || '').slice(0, 100));
+    return parseList(await get(p === 1 ? `/search/${q}/` : `/search/${q}/${p}/`)); },
   detail: async (dp) => parseDetail(await get(detailUrl(dp)), dp),
   loadLinks: async (id, dp) => ({ sources: parseSources(await get(detailUrl(dp || id))), captions: [] }),
   _parseList: parseList, _parseDetail: parseDetail,

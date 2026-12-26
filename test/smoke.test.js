@@ -598,7 +598,7 @@ test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () 
   assert.match(app, /function renderProviderOptions\(\)/);
   assert.match(app, /if \(p\.adult && !adultMode\) continue;/);
   assert.match(app, /allProviders = data\.providers;/);
-  assert.match(app, /adultMode = !adultMode;[\s\S]{0,500}renderProviderOptions\(\);/);
+  assert.match(app, /adultMode = !adultMode;[\s\S]{0,1200}renderProviderOptions\(\);/);
   // Tombol 18+ hanya tulisan kecil samar di pojok kanan bawah sidebar,
   // bukan tombol Mode 18+ mencolok di daftar menu.
   const html = fs.readFileSync('public/index.html', 'utf8');
@@ -797,4 +797,42 @@ test('log thumbnail: ringkasan provider/host + batch klien', async (t) => {
   assert.equal(record.fail, 7);
   assert.equal(record.missing, 1);
   assert.equal(record.batches[1].provider, 'redtube');
+});
+
+test('audit 2026-12-26: parser rusak tidak meracuni katalog, gerbang 18+ sync', () => {
+  const fs = require('fs');
+  const { decodeEntities } = require('../providers/adult-common');
+  assert.equal(decodeEntities('a &#99999999; b'), 'a b');
+  assert.equal(decodeEntities('a &#x110000; b'), 'a b');
+  const xv = require('../providers/xvideos');
+  const items = xv._parseList(
+    '<div class="thumb-block"><a href="/video.abc123/100%zz">x</a>' +
+    '<p class="title"><a title="Judul">Judul</a></p>' +
+    '<img src="https://cdn77.xvideos-cdn.com/videos/thumbs/1.jpg"></div>');
+  assert.equal(items.length, 1);
+  assert.match(items[0].poster, /xvideos-cdn/);
+  const xn = require('../providers/xnxx');
+  assert.equal(xn._parseList(
+    '<div class="thumb-block"><a href="/video-abc123/100%zz">x</a>' +
+    '<p class="title"><a title="Judul">Judul</a></p></div>').length, 1);
+  const pt = require('../providers/porntrex');
+  assert.equal(pt._sectionPath('asian', 2), '/search/asian/2/');
+  const rt = require('../providers/redtube');
+  assert.deepEqual(rt._parseApi('null'), []);
+  assert.deepEqual(rt._parseApi('{"videos":[null]}'), []);
+  assert.deepEqual(rt._parseMediaJson('[null]'), []);
+  const ph = require('../providers/pornhub');
+  const srcs = ph._parseSources(
+    '{"format":"hls","quality":"1080","videoUrl":"https:\\/\\/ev.phncdn.com\\/a.m3u8"}' +
+    '{"format":"hls","videoUrl":"/media/hls/b.m3u8"}');
+  assert.equal(srcs.length, 2);
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /proxyHostAllowed\(hostOf\(url\)\)/);
+  assert.match(server, /section 18\+ hanya di Mode 18\+/);
+  assert.match(server, /adult: msg\.meta\.adult === true/);
+  assert.match(server, /roomLogId\(code\)/);
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /state\.meta\.adult && !adultMode/);
+  assert.match(app, /clearPlayerSources\(\); \/\/ gear episode lama/);
+  assert.match(app, /state\.url\]\.join/);
 });

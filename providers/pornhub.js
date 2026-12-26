@@ -55,15 +55,15 @@ function parseDetail(html, detailPath) {
 function parseSources(html) {
   const headers = { Referer: `${BASE}/`, 'User-Agent': UA };
   const out = []; const seen = new Set();
-  // mediaDefinitions: [{"format":"hls","quality":"720","videoUrl":"https:\/\/..."}]
-  const re = /"format":"(hls|mp4)"[^}]*?"videoUrl":"([^"]+)"|"videoUrl":"([^"]+)"[^}]*?"format":"(hls|mp4)"/g;
-  let m;
-  while ((m = re.exec(html))) {
-    const url = (m[2] || m[3]).replace(/\\\//g, '/').replace(/&amp;/g, '&');
-    if (!/^https:\/\//.test(url) || seen.has(url)) continue;
-    // Kualitas dari entri yang sama: cari mundur "quality":"NNN".
-    const before = html.slice(Math.max(0, m.index - 300), m.index + m[0].length);
-    const q = Number((/"quality":"(\d+)"/.exec(before) || [])[1]) || 480;
+  // Per objek mediaDefinitions: kualitas diambil dari objek yang sama,
+  // bukan dicari mundur (bocor antar-entri). URL relatif dilengkapi.
+  for (const obj of String(html || '').match(/\{[^{}]*"videoUrl"[^{}]*\}/g) || []) {
+    const fmt = (/"format":"(hls|mp4)"/.exec(obj) || [])[1];
+    let url = (/"videoUrl":"([^"]+)"/.exec(obj) || [])[1] || '';
+    url = url.replace(/\\\//g, '/').replace(/&amp;/g, '&');
+    if (url.startsWith('/')) url = BASE + url;
+    if (!fmt || !/^https:\/\//.test(url) || seen.has(url)) continue;
+    const q = Number((/"quality":"(\d+)"/.exec(obj) || [])[1]) || 480;
     seen.add(url);
     out.push({ label: `PornHub ${q}p 🔞`, quality: q, codec: '', url,
       headers, via: 'pornhub' });

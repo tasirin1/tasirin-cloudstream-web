@@ -4,27 +4,45 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
   nbsp: ' ', hellip: '…' };
+const codePoint = (n) => (Number.isFinite(n) && n > 0 && n <= 0x10ffff &&
+  !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : ' ');
 function decodeEntities(text) {
   return String(text || '')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n) || 32))
-    .replace(/&#x([0-9a-f]+);/gi,
-      (_, n) => String.fromCodePoint(parseInt(n, 16) || 32))
+    .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => codePoint(parseInt(n, 16)))
     .replace(/&([a-z]+);/gi, (m, name) =>
       NAMED[name.toLowerCase()] !== undefined ? NAMED[name.toLowerCase()] : m)
     .replace(/\s+/g, ' ').trim();
 }
 async function fetchPage(base, path, allowedHosts, label) {
-  const res = await fetch(base + path, {
-    headers: { 'user-agent': UA, 'accept-language': 'id,en;q=0.8' },
-    signal: AbortSignal.timeout(20000), redirect: 'follow',
-  });
-  const host = new URL(res.url).hostname;
-  // Subdomain bahasa situs yang sama (mis. id.redtube.com) boleh.
-  if (!allowedHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
+  // Redirect manual per hop: host tujuan dicek SEBELUM request
+  // dikirim, bukan sesudah diikuti (SSRF buta ke host internal).
+  let current = base + path;
+  let res = null;
+  for (let hop = 0; hop < 5; hop++) {
+    const target = new URL(current);
+    const host = target.hostname;
+    if (target.protocol !== 'https:' ||
+        (target.port && target.port !== '443') ||
+        !allowedHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
+      throw new Error(`${label} redirect ke host lain ditolak`);
+    }
+    res = await fetch(current, {
+      headers: { 'user-agent': UA, 'accept-language': 'id,en;q=0.8' },
+      signal: AbortSignal.timeout(20000), redirect: 'manual',
+    });
+    if (![301, 302, 303, 307, 308].includes(res.status) ||
+        !res.headers.get('location')) break;
     if (res.body) res.body.cancel().catch(() => {});
-    throw new Error(`${label} redirect ke host lain ditolak`);
+    current = new URL(res.headers.get('location'), current).href;
+    res = null;
   }
-  if (!res.ok) throw new Error(`${label} HTTP ${res.status}`);
+  if (!res) throw new Error(`${label} terlalu banyak redirect`);
+  if (!res.ok) {
+    if (res.body) res.body.cancel().catch(() => {});
+    throw new Error(`${label} HTTP ${res.status}`);
+  }
+  if (!res.body) throw new Error(`${label} respons kosong`);
   const reader = res.body.getReader();
   const chunks = []; let total = 0;
   for (;;) {
@@ -92,4 +110,5 @@ function posterFromBlock(block) {
   };
   return cands.sort((a, b) => score(b) - score(a))[0].url;
 }
-module.exports = { UA, decodeEntities, fetchPage, pageOf, posterFromBlock };
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return String(s || ''); } };
+module.exports = { UA, decodeEntities, fetchPage, pageOf, posterFromBlock, safeDecode };

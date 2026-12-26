@@ -3,7 +3,7 @@
 // Beranda = Most Viewed This Month (trending), kategori /c/<slug>/,
 // sumber MP4 get_file bertoken v-acctoken (terverifikasi 2026-12-26
 // Range 206; tanpa token 403, jadi hanya URL bertoken yang dipakai).
-const { UA, decodeEntities, fetchPage, pageOf } = require('./adult-common');
+const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
 const BASE = 'https://www.sexvid.xxx';
 const HOSTS = ['www.sexvid.xxx', 'sexvid.xxx'];
 const CATS = [['asian', 'Asian'], ['amateur', 'Amateur'], ['anal', 'Anal'],
@@ -31,8 +31,7 @@ function parseList(html) {
     if (seen.has(m[1])) continue;
     const title = decodeEntities(m[2]);
     if (!title) continue;
-    const poster = ((/(?:data-src|src)="(https:\/\/[^"]+\.jpg[^"]*)"/i.exec(m[3]) || [])[1] || '')
-      .replace(/&amp;/g, '&');
+    const poster = posterFromBlock(m[3]);
     const dur = (/class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(m[3]) || [])[1] || '';
     seen.add(m[1]);
     items.push({ id: m[1], title, poster, year: decodeEntities(dur),

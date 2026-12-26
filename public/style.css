@@ -273,6 +273,7 @@ h3 { margin: .8rem 0 .35rem; font-size: 1rem; }
 /* Sidebar menu ☰ */
 #sidebar-open { font-size: 1.05rem; padding: .15rem .6rem; }
 .sidebar {
+  overflow-y: auto;
   position: fixed; top: 0; left: 0; bottom: 0; z-index: 60;
   width: min(78vw, 300px); background: #111722;
   border-right: 1px solid #232c3f; padding: 1rem;

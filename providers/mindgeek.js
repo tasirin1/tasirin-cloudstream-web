@@ -90,10 +90,10 @@ function make(cfg) {
     let rows = [];
     try { rows = JSON.parse(text); } catch { rows = []; }
     for (const row of Array.isArray(rows) ? rows : []) {
-      const url = String(row.videoUrl || '').replace(/\\\//g, '/');
+      const url = String((row && row.videoUrl) || '').replace(/\\\//g, '/');
       if (!/^https:\/\//.test(url) || seen.has(url)) continue;
       seen.add(url);
-      const q = Number(row.quality) || 480;
+      const q = Number(row && row.quality) || 480;
       out.push({ label: `${cfg.label} ${q}p 🔞`, quality: q, codec: '',
         url, headers, via: cfg.id });
     }
@@ -132,8 +132,11 @@ function make(cfg) {
         captions: [] };
       }
       if (!endpoint) return { sources: [], captions: [] };
-      const path = endpoint.slice(cfg.base.length);
-      return { sources: parseMediaJson(await get(path)), captions: [] };
+      const ep = new URL(endpoint);
+      if (!cfg.hosts.some((h) => ep.hostname === h ||
+          ep.hostname.endsWith(`.${h}`))) return { sources: [], captions: [] };
+      return { sources: parseMediaJson(await get(ep.pathname + ep.search)),
+        captions: [] };
     },
     _parseList: parseList, _parseDetail: parseDetail,
     _mediaEndpoint: mediaEndpoint, _parseMediaJson: parseMediaJson,

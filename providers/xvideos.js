@@ -5,9 +5,9 @@
 // rute provider ini tanpa adult=1 dan klien hanya menampilkannya di
 // Mode 18+, jadi tidak tercampur katalog umum tanpa penanda.
 // detailPath = "<eid>~<slug>" (tanpa garis miring, lolos sanitasi rute).
+const { UA, decodeEntities, fetchPage: fetchAdult, posterFromBlock,
+  safeDecode } = require('./adult-common');
 const BASE = 'https://www.xvideos.com';
-const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
-  '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
 // [key, label, path dasar] — slug tag terverifikasi keluar item
 // 2026-12-26 (24-27 item per kategori dari xvideos.com/tags/<slug>).
@@ -65,47 +65,8 @@ function sectionPath(key, page, now = new Date()) {
   return p === 1 ? found[2] : `${found[2]}/${p - 1}`;
 }
 
-const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
-  nbsp: ' ', hellip: '…', iexcl: '¡', iquest: '¿', comma: ',',
-  period: '.', colon: ':', semi: ';', excl: '!', quest: '?' };
-function decodeEntities(text) {
-  return String(text || '')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n) || 32))
-    .replace(/&#x([0-9a-f]+);/gi,
-      (_, n) => String.fromCodePoint(parseInt(n, 16) || 32))
-    .replace(/&([a-z]+);/gi, (m, name) =>
-      NAMED[name.toLowerCase()] !== undefined ? NAMED[name.toLowerCase()] : m)
-    .replace(/\s+/g, ' ').trim();
-}
-
-async function fetchPage(path) {
-  const res = await fetch(BASE + path, {
-    headers: { 'user-agent': UA, 'accept-language': 'id,en;q=0.8' },
-    signal: AbortSignal.timeout(20000),
-    redirect: 'follow',
-  });
-  // Redirect hanya boleh tetap di xvideos.com.
-  const host = new URL(res.url).hostname;
-  if (host !== 'www.xvideos.com' && host !== 'xvideos.com') {
-    if (res.body) res.body.cancel().catch(() => {});
-    throw new Error('xvideos redirect ke host lain ditolak');
-  }
-  if (!res.ok) throw new Error(`xvideos HTTP ${res.status}`);
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > 3 * 1024 * 1024) {
-      await reader.cancel().catch(() => {});
-      throw new Error('xvideos halaman terlalu besar');
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
+const fetchPage = (path) => fetchAdult(BASE, path,
+  ['www.xvideos.com', 'xvideos.com'], 'xvideos');
 
 function parseList(html) {
   const items = [];
@@ -117,19 +78,19 @@ function parseList(html) {
     if (!link) continue;
     const eid = link[1];
     if (seen.has(eid)) continue;
-    const slug = decodeURIComponent(link[2]).replace(/[^A-Za-z0-9._~-]/g, '')
+    const slug = safeDecode(link[2]).replace(/[^A-Za-z0-9._~-]/g, '')
       .slice(0, 150) || 'video';
     const titleMatch = /<p class="title"><a[^>]*title="([^"]*)"/i.exec(block) ||
       /<p class="title"><a[^>]*>([^<]*)/i.exec(block);
     const title = decodeEntities(titleMatch ? titleMatch[1] : slug);
     if (!title) continue;
-    const posterMatch = /data-src="(https:\/\/[^"]+)"/i.exec(block);
+    const poster = posterFromBlock(block);
     const durationMatch = /<span class="duration">([^<]+)<\/span>/i.exec(block);
     seen.add(eid);
     items.push({
       id: eid,
       title,
-      poster: posterMatch ? posterMatch[1].replace(/&amp;/g, '&') : '',
+      poster,
       year: durationMatch ? decodeEntities(durationMatch[1]) : '',
       type: 'movie',
       rating: '',

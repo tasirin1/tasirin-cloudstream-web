@@ -105,6 +105,7 @@ let baseUrl = null;
 try {
   const parsed = new URL(base);
   if (parsed.protocol === 'https:' && !parsed.username && !parsed.password &&
+      !parsed.search && !parsed.hash &&
       (!parsed.port || parsed.port === '443') &&
       !isPrivateHost(parsed.hostname)) baseUrl = parsed;
 } catch { baseUrl = null; }
@@ -199,7 +200,7 @@ if (base && !baseUrl) {
 
 module.exports = !baseUrl ? null : {
   id: 'custom',
-  name: String(process.env.CUSTOM_PROVIDER_NAME || 'Custom').slice(0, 40),
+  name: String(process.env.CUSTOM_PROVIDER_NAME || 'Custom').trim().slice(0, 40) || 'Custom',
   lang: 'id',
   types: ['Movie', 'TvSeries'],
   sections: async () => asArray((await getJson('/sections')).sections)
