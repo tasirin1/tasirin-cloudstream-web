@@ -460,6 +460,12 @@ test('player ala YouTube full-bleed tanpa bezel', () => {
   assert.match(css, /\.player-center button\{background:transparent;width:56px/);
   assert.match(css, /#player-big-play\{[^}]*background:transparent/);
   assert.doesNotMatch(css, /\.player-center button\{background:rgba\(0,0,0/);
+  // Klik lama/context menu diblokir di area player saja:
+  // contextmenu dicegah, callout + seleksi teks mati di player,
+  // chat di luar player-wrap tetap bisa diseleksi.
+  assert.match(app, /\$\('player-wrap'\)\.addEventListener\('contextmenu', \(e\) => e\.preventDefault\(\)\)/);
+  assert.match(css, /\.player-wrap,\.player-wrap \*\{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none\}/);
+  assert.doesNotMatch(css, /body[^}]*user-select:none/);
 });
 
 test('mp4 browser yang pasti 428 disembunyikan', () => {

@@ -2406,6 +2406,9 @@ player.addEventListener('click', (e) => {
   clearTimeout(tapTimer);
   tapTimer = setTimeout(() => { tapTimer = null; togglePlay(); }, 300);
 });
+// Klik lama / klik kanan di area player: menu browser dicegah
+// (sumber video lewat proksi, menu bawaan cuma mengganggu).
+$('player-wrap').addEventListener('contextmenu', (e) => e.preventDefault());
 $('player-wrap').addEventListener('pointermove', (e) => {
   if (e.pointerType === 'mouse') showControls();
 });

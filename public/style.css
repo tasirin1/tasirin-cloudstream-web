@@ -595,3 +595,6 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
   #player-title{font-size:.84rem}
   .player-center{gap:1.8rem}
 }
+/* Klik lama di player jangan memunculkan menu browser/callout:
+   area player saja, chat tetap bisa diseleksi. */
+.player-wrap,.player-wrap *{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
