@@ -536,6 +536,9 @@ test('xvideos klik thumbnail langsung putar, resolusi menu gear di dalam player'
   assert.match(app, /attempt\(index, player\.currentTime \|\| 0, player\.paused\)/);
   assert.match(app, /markPlayerQuality\(index,/);
   assert.match(app, /\$\('player-quality'\)\.addEventListener\('click'/);
+  // Tombol gear kecil + rata bawah baris kontrol, mepet seek bar
+  // tapi tidak menabraknya (permintaan dari screenshot HP).
+  assert.match(css, /#player-quality\{[^}]*min-height:26px[^}]*font-size:\.72rem[^}]*align-self:flex-end[^}]*margin-bottom:-\.18rem/);
   assert.match(css, /#player-quality-menu\{position:absolute/);
   assert.match(css, /#player-quality-list button\.active/);
   // Berhenti / film host baru membersihkan tombol lokal lama.

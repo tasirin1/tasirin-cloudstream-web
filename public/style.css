@@ -528,7 +528,7 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 /* Pilihan sumber/resolusi di dalam player ala YouTube: tombol gear
    di pojok player, menu overlay di dalam player (ikut fullscreen
    karena player-wrap yang fullscreen). Bukan tombol di bawah player. */
-#player-quality{background:rgba(0,0,0,.45);border:0;color:#fff;border-radius:999px;min-height:40px;padding:.2rem .7rem;font-size:.85rem;font-weight:700}
+#player-quality{background:rgba(0,0,0,.45);border:0;color:#fff;border-radius:999px;min-height:26px;height:26px;padding:.05rem .45rem;font-size:.72rem;line-height:1;font-weight:700;align-self:flex-end;margin-bottom:-.18rem}
 #player-quality.hidden{display:none}
 #player-quality-menu{position:absolute;right:.6rem;bottom:3.4rem;z-index:8;min-width:190px;max-width:min(78vw,280px);max-height:62%;overflow:auto;background:rgba(10,12,20,.92);border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:.45rem;box-shadow:0 10px 32px rgba(0,0,0,.55)}
 #player-quality-menu.hidden{display:none}
