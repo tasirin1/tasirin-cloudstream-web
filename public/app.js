@@ -944,7 +944,8 @@ let adultMode = localStore.get('adult-mode') === '1';
 if (adultMode) $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
 // Provider dewasa layout thumbnail lebar 1 kolom + klik langsung
 // putar (sama seperti XVideos).
-const THUMB_PROVIDERS = new Set(['xvideos', 'xnxx', 'pornhub']);
+const THUMB_PROVIDERS = new Set(['xvideos', 'xnxx', 'pornhub', 'redtube',
+  'youporn', 'tube8', 'porntrex', 'sexvid']);
 const ADULT_SECTIONS = [
   ['adult:9', '🔞 Midnight'], ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
   ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],

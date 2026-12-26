@@ -19,7 +19,8 @@ async function fetchPage(base, path, allowedHosts, label) {
     signal: AbortSignal.timeout(20000), redirect: 'follow',
   });
   const host = new URL(res.url).hostname;
-  if (!allowedHosts.includes(host)) {
+  // Subdomain bahasa situs yang sama (mis. id.redtube.com) boleh.
+  if (!allowedHosts.some((h) => host === h || host.endsWith(`.${h}`))) {
     if (res.body) res.body.cancel().catch(() => {});
     throw new Error(`${label} redirect ke host lain ditolak`);
   }

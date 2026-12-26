@@ -233,7 +233,8 @@ test('sumber manual dan cooldown 429 terkunci', () => {
 test('registry provider: MovieBox terdaftar dengan antarmuka CloudStream', () => {
   const providers = require('../providers');
   assert.deepEqual(providers.list().map((p) => p.id),
-    ['moviebox', 'xvideos', 'xnxx', 'pornhub']);
+    ['moviebox', 'xvideos', 'xnxx', 'pornhub', 'redtube', 'youporn',
+      'tube8', 'porntrex', 'sexvid']);
   const provider = providers.get('moviebox');
   for (const fn of ['sections', 'home', 'search', 'detail', 'loadLinks']) {
     assert.equal(typeof provider[fn], 'function', fn);
@@ -499,7 +500,7 @@ test('katalog xvideos thumbnail 16:9 ala YouTube, lain tetap poster', () => {
   const app = fs.readFileSync('public/app.js', 'utf8');
   const css = fs.readFileSync('public/style.css', 'utf8');
   // Grid lebar hanya saat provider xvideos, kartu thumb hanya item xvideos.
-  assert.match(app, /THUMB_PROVIDERS = new Set\(\['xvideos', 'xnxx', 'pornhub'\]\)/);
+  assert.match(app, /THUMB_PROVIDERS = new Set\(\['xvideos', 'xnxx', 'pornhub', 'redtube',/);
   assert.match(app, /classList\.toggle\('thumb-grid',\s*THUMB_PROVIDERS\.has\(browseMode\.providerId \|\| activeProviderId\)\)/);
   assert.match(app, /const isThumb = THUMB_PROVIDERS\.has\(item\.provider\)/);
   assert.match(app, /thumb-duration/);
@@ -633,6 +634,50 @@ test('provider xnxx+pornhub: 18+, trending awal, parser katalog/sumber', async (
   assert.equal(ph._sectionPath('trending', 1), '/video?o=mv&page=1');
   const server = require('fs').readFileSync('server.js', 'utf8');
   for (const h of ['xnxx-cdn.com', 'phncdn.com', 'pornhub.com']) {
+    assert.ok(server.includes(h), `allowlist ${h} hilang`);
+  }
+});
+
+test('provider dewasa baru: redtube/youporn/tube8/porntrex/sexvid 18+', async () => {
+  const providers = require('../providers');
+  for (const id of ['redtube', 'youporn', 'tube8', 'porntrex', 'sexvid']) {
+    const p = providers.get(id);
+    assert.equal(p.adult, true, id);
+    const sections = await p.sections();
+    assert.equal(sections[0].key, 'trending', id);
+    for (const s of sections) assert.match(s.name, /18\+/, id);
+  }
+  const rt = providers.get('redtube');
+  const items = rt._parseList('<article data-testid="video-box" '
+    + 'aria-label="Judul RT"><a href="/123456789">'
+    + '<img data-src="https://ei.rdtcdn.com/x/1.jpg"></a></article>');
+  assert.equal(items[0].detailPath, '123456789');
+  assert.equal(items[0].adult, true);
+  assert.match(items[0].poster, /rdtcdn/);
+  const ep = rt._mediaEndpoint('"mediaDefinitions":[{"format":"hls",'
+    + '"videoUrl":"\\/media\\/hls?s=abc"}]');
+  assert.equal(ep.endpoint, 'https://www.redtube.com/media/hls?s=abc');
+  const src = rt._parseMediaJson(JSON.stringify([{ quality: '720',
+    videoUrl: 'https:\\/\\/ev.rdtcdn.com\\/a\\/master.m3u8' }]));
+  assert.equal(src[0].quality, 720);
+  const pt = providers.get('porntrex');
+  const pitems = pt._parseList('<div class="thumb-item">'
+    + '<a href="https://www.porntrex.com/video/123/judul-x">'
+    + '<img data-src="//ptx.cdntrex.com/x/1.jpg" alt="Judul PT"></a></div>');
+  assert.equal(pitems[0].detailPath, '123~judul-x');
+  const psrc = pt._parseSources(
+    'https://www.porntrex.com/get_file/7/abc/0/123/123_720p.mp4/');
+  assert.equal(psrc[0].quality, 720);
+  const sv = providers.get('sexvid');
+  const sitems = sv._parseList('<a href="https://www.sexvid.xxx/judul-x.html" '
+    + 'title="Judul SV" class="thumb th"><img src="https://cdn1.sexvid.xxx/x/1.jpg"></a>');
+  assert.equal(sitems[0].detailPath, 'judul-x');
+  const ssrc = sv._parseSources('https://www.sexvid.xxx/get_file/9/abc/0/1/1_720p.mp4/'
+    + ' https://www.sexvid.xxx/get_file/9/abc/0/1/1_720p.mp4/?v-acctoken=xyz');
+  assert.equal(ssrc.length, 1, 'hanya URL bertoken');
+  const server = require('fs').readFileSync('server.js', 'utf8');
+  for (const h of ['rdtcdn.com', 'ypncdn.com', 't8cdn.com', 'cdntrex.com',
+    'sexvid.xxx']) {
     assert.ok(server.includes(h), `allowlist ${h} hilang`);
   }
 });

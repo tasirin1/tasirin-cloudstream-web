@@ -808,7 +808,9 @@ function createAppServer(options = {}) {
     'pixeldrain.com', 'r2.cloudflarestorage.com',
     'googlevideo.com', 'blogger.googleusercontent.com',
     'xvideos-cdn.com', 'xvideos.com', 'xnxx-cdn.com', 'xnxx.com',
-    'phncdn.com', 'pornhub.com',
+    'phncdn.com', 'pornhub.com', 'rdtcdn.com', 'redtube.com',
+    'ypncdn.com', 'youporn.com', 't8cdn.com', 'tube8.com',
+    'cdntrex.com', 'porntrex.com', 'sexvid.xxx', 'ahcdn.com',
     ...(process.env.CUSTOM_PROVIDER_URL
       ? [hostOf(process.env.CUSTOM_PROVIDER_URL)] : []),
     ...String(process.env.PROXY_ALLOWED_HOSTS || '').split(',')
@@ -865,13 +867,18 @@ function createAppServer(options = {}) {
         '(KHTML, like Gecko) Chrome/126.0 Safari/537.36',
       accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif',
     };
-    for (const site of ['xvideos', 'xnxx', 'pornhub']) {
+    const posterSites = [['xvideos', 'xvideos-cdn.com'],
+      ['xnxx', 'xnxx-cdn.com'], ['pornhub', 'phncdn.com'],
+      ['redtube', 'rdtcdn.com'], ['youporn', 'ypncdn.com'],
+      ['tube8', 't8cdn.com'], ['porntrex', 'cdntrex.com']];
+    for (const [site, cdn] of posterSites) {
       if (host === `${site}.com` || host.endsWith(`.${site}.com`) ||
-          host === `${site}-cdn.com` || host.endsWith(`.${site}-cdn.com`) ||
-          (site === 'pornhub' && (host === 'phncdn.com' ||
-            host.endsWith('.phncdn.com')))) {
+          host === cdn || host.endsWith(`.${cdn}`)) {
         headers.referer = `https://www.${site}.com/`;
       }
+    }
+    if (host === 'sexvid.xxx' || host.endsWith('.sexvid.xxx')) {
+      headers.referer = 'https://www.sexvid.xxx/';
     }
     // Upstream poster sesekali gagal sesaat: coba dua kali.
     let upstream = null;
