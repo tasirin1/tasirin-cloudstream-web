@@ -8,7 +8,8 @@
 // 2. Sumber dari server (MovieBoxWeb + proksi) bila browser kosong.
 // 3. API web H5 lama sebagai cadangan terakhir.
 window.MovieBoxClient = (() => {
-  const HOSTS = ['https://movie-box.co', 'https://h5-api.aoneroom.com'];
+  const HOSTS = ['https://moviebox01.com', 'https://movie-box.co',
+    'https://h5-api.aoneroom.com'];
   let bearer = '';
   let host = HOSTS[0];
   let roomToken = '';
@@ -129,7 +130,7 @@ window.MovieBoxClient = (() => {
     const q =
       `subjectId=${encodeURIComponent(id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}` +
       '&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1';
-    for (const [signType, h] of [[0, HOSTS[0]], [1, HOSTS[0]], [0, HOSTS[1]], [1, HOSTS[1]]]) {
+    for (const h of HOSTS) for (const signType of [0, 1]) {
       const data = await request(
         `/wefeed-h5api-bff/subject/play?${q}&streamSignType=${signType}`,
         h, null, ctx).catch(() => null);
