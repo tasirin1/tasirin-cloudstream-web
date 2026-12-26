@@ -190,6 +190,16 @@ const SECTIONS = [
   ['genre:Western', 'Western'],
   ['genre:Documentary', 'Dokumenter'],
   ['genre:Horror', 'Horor'],
+  ['country:Indonesia', 'Film Indonesia'],
+  ['country:Korea', 'Drakor'],
+  ['country:Japan', 'Jepang'],
+  ['country:China', 'China'],
+  ['country:India', 'Bollywood'],
+  ['country:Thailand', 'Thailand'],
+  ['genre:History', 'Sejarah'],
+  ['genre:Biography', 'Biografi'],
+  ['genre:Music', 'Musik'],
+  ['genre:Sport', 'Olahraga'],
 ];
 
 let bearer = '';
@@ -505,6 +515,7 @@ async function h5Home(sectionKey, page = 1) {
   const [kind, value = ''] = key.split(/:(.*)/s).filter((x) => x !== '');
   if (kind === 'hororindo') return filter('Horror', 'Indonesia');
   if (kind === 'genre') return filter(value, 'All');
+  if (kind === 'country') return filter('All', value);
   const data = await h5Request(`/wefeed-h5api-bff/subject/trending?page=${page}&perPage=20`);
   return toItems(data && data.subjectList);
 }
