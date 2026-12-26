@@ -946,6 +946,12 @@ if (adultMode) $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
 // putar (sama seperti XVideos).
 const THUMB_PROVIDERS = new Set(['xvideos', 'xnxx', 'pornhub', 'redtube',
   'youporn', 'tube8', 'porntrex', 'sexvid']);
+// Semua provider dewasa dari server wajib layout thumbnail, termasuk
+// provider yang ditambah sesudah aset klien ini dimuat (daftar provider
+// datang dari API, jadi klien lama bisa melihat provider baru yang
+// belum ada di THUMB_PROVIDERS dan dulu jatuh ke poster tegak).
+const isThumbProvider = (id) => THUMB_PROVIDERS.has(id) ||
+  Boolean(window.__adultProviderIds && window.__adultProviderIds.has(id));
 const ADULT_SECTIONS = [
   ['adult:9', '🔞 Midnight'], ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
   ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],
@@ -1114,7 +1120,7 @@ async function loadBrowse(append, manual = false) {
   $('browse-error').textContent = '';
   // XVideos thumbnail lebar ala YouTube, provider lain poster tegak.
   $('movie-grid').classList.toggle('thumb-grid',
-    THUMB_PROVIDERS.has(browseMode.providerId || activeProviderId));
+    isThumbProvider(browseMode.providerId || activeProviderId));
   if (!append) { clearObserved($('movie-grid')); $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>'; }
   const page = append ? browseMode.page + 1 : browseMode.page;
   const api = providerApi(browseMode.providerId || activeProviderId);
@@ -1148,6 +1154,8 @@ async function loadBrowse(append, manual = false) {
         })();
     if (seq !== browseSeq) return;
     if (data.error) throw new Error(data.error);
+    $('movie-grid').classList.toggle('thumb-grid',
+      isThumbProvider(browseMode.providerId || activeProviderId));
     if (!append) clearObserved($('movie-grid'));
     if (!(Array.isArray(data.items) && data.items.length) && !append) {
       $('movie-grid').innerHTML = browseMode.adult &&
@@ -1163,7 +1171,8 @@ async function loadBrowse(append, manual = false) {
         `${item.id || item.detailPath || item.title || ''}`;
       if (browseSeen.has(key)) continue;
       browseSeen.add(key);
-      $('movie-grid').appendChild(movieCard(item, browseMode.adult));
+      $('movie-grid').appendChild(movieCard(item, browseMode.adult,
+        browseMode.providerId || activeProviderId));
       added++;
     }
     browseHasMore = Array.isArray(data.items) && data.items.length >= 10 &&
@@ -1191,11 +1200,11 @@ async function loadBrowse(append, manual = false) {
   }
 }
 
-function movieCard(item, adult = false) {
+function movieCard(item, adult = false, providerHint = '') {
   const card = document.createElement('button');
   card.type = 'button';
   // XVideos: thumbnail 16:9 di atas, judul di bawah (ala YouTube).
-  const isThumb = THUMB_PROVIDERS.has(item.provider);
+  const isThumb = isThumbProvider(item.provider || providerHint);
   card.className = isThumb ? 'movie-card thumb-card' : 'movie-card';
   const img = document.createElement('img');
   img.alt = '';
@@ -1227,7 +1236,8 @@ function movieCard(item, adult = false) {
   } else {
     card.append(img, meta);
   }
-  const marked = { ...item, adult: Boolean(item.adult || adult) };
+  const marked = { ...item, adult: Boolean(item.adult || adult),
+    provider: item.provider || providerHint || activeProviderId };
   card.addEventListener('click', () => openDetail(marked, isThumb));
   return card;
 }
@@ -1236,7 +1246,7 @@ async function openDetail(item, directPlay = false) {
   const providerId = item.provider || activeProviderId;
   // XVideos: klik thumbnail langsung putar, tanpa halaman detail/
   // pilih sumber dulu. Provider lain alurnya tidak berubah.
-  const direct = directPlay && THUMB_PROVIDERS.has(providerId);
+  const direct = directPlay && isThumbProvider(providerId);
   const isAdult = Boolean(item.adult || adultMode);
   if (direct && !amHost && hostId && hostId !== myId) {
     $('now-playing').textContent =

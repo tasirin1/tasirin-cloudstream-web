@@ -501,8 +501,14 @@ test('katalog xvideos thumbnail 16:9 ala YouTube, lain tetap poster', () => {
   const css = fs.readFileSync('public/style.css', 'utf8');
   // Grid lebar hanya saat provider xvideos, kartu thumb hanya item xvideos.
   assert.match(app, /THUMB_PROVIDERS = new Set\(\['xvideos', 'xnxx', 'pornhub', 'redtube',/);
-  assert.match(app, /classList\.toggle\('thumb-grid',\s*THUMB_PROVIDERS\.has\(browseMode\.providerId \|\| activeProviderId\)\)/);
-  assert.match(app, /const isThumb = THUMB_PROVIDERS\.has\(item\.provider\)/);
+  assert.match(app, /classList\.toggle\('thumb-grid',\s*isThumbProvider\(browseMode\.providerId \|\| activeProviderId\)\)/);
+  assert.match(app, /const isThumb = isThumbProvider\(item\.provider \|\| providerHint\)/);
+  // Provider dewasa baru dari API otomatis thumbnail walau belum
+  // dikenal THUMB_PROVIDERS klien lama.
+  assert.match(app, /const isThumbProvider = \(id\) => THUMB_PROVIDERS\.has\(id\) \|\|\s*Boolean\(window\.__adultProviderIds && window\.__adultProviderIds\.has\(id\)\)/);
+  for (const id of ['xvideos','xnxx','pornhub','redtube','youporn','tube8','porntrex','sexvid']) {
+    assert.ok(app.includes(`'${id}'`), `thumb provider hilang: ${id}`);
+  }
   assert.match(app, /thumb-duration/);
   assert.match(css, /#movie-grid\.thumb-grid\{grid-template-columns:repeat\(1,minmax\(0,1fr\)\)!important/);
   assert.match(css, /\.thumb-card img\{[^}]*aspect-ratio:16\/9;object-fit:cover/);
@@ -518,7 +524,7 @@ test('xvideos klik thumbnail langsung putar, resolusi menu gear di dalam player'
   // Hanya kartu thumbnail XVideos yang direct; provider lain detail dulu.
   assert.match(app, /openDetail\(marked, isThumb\)/);
   assert.match(app, /async function openDetail\(item, directPlay = false\)/);
-  assert.match(app, /const direct = directPlay && THUMB_PROVIDERS\.has\(providerId\)/);
+  assert.match(app, /const direct = directPlay && isThumbProvider\(providerId\)/);
   // Direct tetap di katalog + player tampil, tanpa halaman detail.
   assert.match(app, /if \(direct\) \{\s*\/\/ Tetap di katalog/);
   assert.match(app, /showView\('browse'\);\s*\$\('player-box'\)\.classList\.remove\('hidden'\)/);
