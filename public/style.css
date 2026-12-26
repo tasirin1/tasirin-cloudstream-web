@@ -438,3 +438,11 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 .sections{gap:.3rem;padding:.2rem 0 .35rem}
 .sections button{min-height:28px;padding:.2rem .6rem;font-size:.76rem}
 #browse-title{font-size:1.05rem;margin:.25rem 0 .45rem}
+
+/* Player ramping: kontrol seperlunya, seek tipis. */
+#player-seek{-webkit-appearance:none;appearance:none;height:4px;border-radius:999px;background:rgba(255,255,255,.35);cursor:pointer}
+#player-seek::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#e50914;border:2px solid #fff}
+#player-seek::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#e50914;border:2px solid #fff}
+.player-row{gap:.15rem}
+.player-row button{font-size:.95rem;padding:.2rem .4rem}
+#subtitle-select{background:#171d33;color:#e8ecf4;border:1px solid #2b3358;border-radius:999px;padding:.18rem .55rem;font-size:.8rem;min-height:30px}

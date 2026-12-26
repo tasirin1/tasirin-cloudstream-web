@@ -1063,7 +1063,7 @@ function showControls() {
   $('player-wrap').classList.remove('controls-hidden');
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(() => {
-    if (!player.paused && $('player-chat-form').classList.contains('hidden')) {
+    if (!player.paused) {
       $('player-wrap').classList.add('controls-hidden');
     }
   }, 3000);
@@ -1078,7 +1078,6 @@ function refreshPlayerUi() {
     $('player-seek').value = String(Math.round(
       (player.currentTime / player.duration) * 1000));
   }
-  $('player-mute').textContent = player.muted || !player.volume ? '🔇' : '🔊';
   $('player-danmaku').classList.toggle('off', !danmakuOn);
   $('danmaku').style.display = danmakuOn ? '' : 'none';
 }
@@ -1116,42 +1115,10 @@ $('player-seek').addEventListener('input', () => {
   player.currentTime = (Number($('player-seek').value) / 1000) *
     player.duration;
 });
-$('player-mute').addEventListener('click', () => {
-  player.muted = !player.muted;
-  refreshPlayerUi();
-});
-$('player-volume').addEventListener('input', () => {
-  player.volume = Number($('player-volume').value) / 100;
-  player.muted = player.volume === 0;
-  refreshPlayerUi();
-});
 $('player-danmaku').addEventListener('click', () => {
   danmakuOn = !danmakuOn;
   localStorage.setItem('danmaku', danmakuOn ? 'on' : 'off');
   refreshPlayerUi();
-});
-$('player-chat').addEventListener('click', () => {
-  $('player-chat-form').classList.toggle('hidden');
-  showControls();
-  if (!$('player-chat-form').classList.contains('hidden')) {
-    $('player-chat-input').focus();
-  }
-});
-$('player-chat-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const text = $('player-chat-input').value.trim();
-  if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: 'chat', text }));
-  $('player-chat-input').value = '';
-});
-$('player-pip').addEventListener('click', async () => {
-  try {
-    if (document.pictureInPictureElement) {
-      await document.exitPictureInPicture();
-    } else if (player.requestPictureInPicture) {
-      await player.requestPictureInPicture();
-    }
-  } catch { /* PiP tidak didukung browser ini */ }
 });
 $('player-full').addEventListener('click', () => {
   const wrap = $('player-wrap');
@@ -1180,6 +1147,5 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'ArrowLeft') seekBy(-10);
   else if (e.key === 'ArrowRight') seekBy(10);
   else if (e.key === 'f') $('player-full').click();
-  else if (e.key === 'm') $('player-mute').click();
 });
 refreshPlayerUi();

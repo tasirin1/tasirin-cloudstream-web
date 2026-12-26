@@ -364,8 +364,8 @@ test('player buatan sendiri: kontrol overlay, bukan bawaan browser', () => {
   const html = fs.readFileSync('public/index.html', 'utf8');
   assert.ok(!/<video id="player"[^>]*controls/.test(html),
     'kontrol bawaan browser masih ada');
-  for (const id of ['player-play', 'player-seek', 'player-volume',
-    'player-danmaku', 'player-chat-form', 'player-full', 'player-pip',
+  for (const id of ['player-play', 'player-seek',
+    'player-danmaku', 'player-full',
     'player-spinner', 'player-big-play']) {
     assert.ok(html.includes(`id="${id}"`), `${id} hilang`);
   }
@@ -394,4 +394,12 @@ test('bagian atas beranda rapi dan ringkas', () => {
   assert.match(css, /Rapikan bagian atas beranda/);
   assert.match(css, /#provider-select\{background:#171d33/);
   assert.match(css, /#search-input\{height:36px/);
+});
+
+test('kontrol player ramping, tidak lebay', () => {
+  const html = require('fs').readFileSync('public/index.html', 'utf8');
+  for (const id of ['player-mute', 'player-volume', 'player-pip',
+    'player-chat', 'player-chat-form']) {
+    assert.ok(!html.includes(`id="${id}"`), `${id} masih ada`);
+  }
 });
