@@ -502,7 +502,7 @@ window.MovieBoxClient = (() => {
   }
   async function adultSearch(query, page) {
     await mobileToken();
-    const data = await mobileData('/wefeed-mobile-bff/subject-api/search', {
+    const data = await mobileData('/wefeed-mobile-bff/subject-api/search/v2', {
       method: 'POST', adult: true,
       body: JSON.stringify({ page, perPage: 50, keyword: query }),
     });
