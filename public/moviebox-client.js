@@ -21,7 +21,7 @@ window.MovieBoxClient = (() => {
     return data.token;
   }
 
-  async function request(path, forceHost = '') {
+  async function request(path, forceHost = '', body = null) {
     let lastError = null;
     for (const h of forceHost ? [forceHost] : [host, ...HOSTS.filter((x) => x !== host)]) {
       const headers = {
@@ -36,7 +36,11 @@ window.MovieBoxClient = (() => {
       };
       let response;
       try {
-        response = await fetch(h + path, { headers, signal: AbortSignal.timeout(12000) });
+        response = await fetch(h + path, {
+          method: body == null ? 'GET' : 'POST', headers,
+          body: body == null ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(12000),
+        });
       } catch (err) {
         lastError = err.message;
         diag.push(`${diagName(path)}@${h.split('//')[1].split('.')[0]}:ERR`);
@@ -501,11 +505,11 @@ window.MovieBoxClient = (() => {
     return out;
   }
   async function adultSearch(query, page) {
-    await mobileToken();
-    const data = await mobileData('/wefeed-mobile-bff/subject-api/search/v2', {
-      method: 'POST', adult: true,
-      body: JSON.stringify({ page, perPage: 50, keyword: query }),
-    });
+    // Endpoint search mobile menolak CORS browser (NetworkError);
+    // pencarian H5 yang sama dengan katalog normal tetap jalan.
+    await ensureToken();
+    const data = await request('/wefeed-h5api-bff/subject/search', '',
+      { keyword: query, page, perPage: 50 });
     return adultItems(deepSubjects(data));
   }
   async function adultCatalog(page) {
