@@ -710,17 +710,15 @@ function createAppServer(options = {}) {
         .filter((s) => s && isHttpUrl(s.url) && !isPrivateHost(hostOf(s.url)))
         .slice(0, 30).map((s) => {
         const kind = sourceKind(s);
-        const direct = directEligible(s);
         return {
           label: s.label,
           quality: s.quality,
           codec: s.codec,
           via: s.via || 'mobile',
           kind,
-          // url = proksi server (selalu ada sebagai cadangan);
-          // directUrl hanya untuk yang lolos mode langsung.
+          // Semua lewat proksi server; directUrl tidak lagi dikirim.
           url: registerStream(s.url, s.headers),
-          directUrl: direct ? s.url : '',
+          directUrl: '',
         };
       }),
     };

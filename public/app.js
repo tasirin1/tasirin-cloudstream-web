@@ -747,18 +747,15 @@ async function openDetail(item) {
         }
         return;
       }
-      // Langsung dulu buat sumber browser/directUrl server, proksi
-      // tetap ada sebagai cadangan manual buat sumber server.
-      data.sources = data.sources.flatMap((s) => s.directUrl
-        ? [{ ...s, url: s.directUrl, via: 'langsung' }, { ...s, via: 'proksi' }]
-        : s.origin === 'server'
-          ? [{ ...s, via: 'proksi' }]
-          : [{ ...s, via: 'langsung' }, { ...s, via: 'proksi', proxyPending: true }]);
-      // Jalur terbukti jalan: DASH hevc lewat proksi (signCookie) paling
-      // atas; mp4 resource langsung sering ditolak CDN, taruh sesudahnya.
+      // Semua sumber lewat proksi server (keputusan Sayang): tidak ada
+      // pilihan langsung, CDN melihat IP server yang sama buat semua
+      // penonton. Sumber browser didaftarkan ke proksi saat diklik.
+      data.sources = data.sources.map((s) => s.origin === 'server'
+        ? { ...s, via: 'proksi' }
+        : { ...s, via: 'proksi', proxyPending: true });
       const extOf = (s) => String(s.url || '').toLowerCase().split('?')[0].split('.').pop();
-      const pathRank = (s) => (extOf(s) === 'mpd' && s.via === 'proksi' ? 0
-        : extOf(s) === 'mpd' ? 2 : s.via === 'langsung' ? 1 : 3);
+      const pathRank = (s) => (extOf(s) === 'mpd' ? 0
+        : extOf(s) === 'm3u8' ? 1 : 2);
       const qualityRank = (s) => (s.quality === 720 ? 0
         : s.quality === 480 ? 1 : s.quality === 1080 ? 2 : 3);
       data.sources.sort((a, b) => pathRank(a) - pathRank(b) ||
@@ -909,8 +906,7 @@ async function openDetail(item) {
         const ext = String(source.url || '').toLowerCase().split('?')[0].split('.').pop();
         btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}` +
           `${source.codec ? ' (' + source.codec + ')' : ''}` +
-          `${['mp4', 'm3u8', 'mkv', 'mpd'].includes(ext) ? ' .' + ext : ''}` +
-          `${source.via ? ' [' + source.via + ']' : ''}${source.origin === 'server' ? ' [server]' : ''}`;
+          `${['mp4', 'm3u8', 'mkv', 'mpd'].includes(ext) ? ' .' + ext : ''}`;
         btn.addEventListener('click', () => attempt(index));
         list.appendChild(btn);
       });

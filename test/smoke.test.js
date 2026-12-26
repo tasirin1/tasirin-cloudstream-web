@@ -332,3 +332,12 @@ test('WARP mati secara bawaan, hanya opt-in operator', () => {
   assert.ok(!start.includes('WARP_PROXY=http://127.0.0.1:25345\n      export'),
     'WARP tidak diisi otomatis');
 });
+
+test('sumber: tidak ada pilihan langsung, semua proksi', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.ok(!app.includes("via: 'langsung'"), 'pilihan langsung hilang');
+  assert.match(app, /via: 'proksi', proxyPending: true/);
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /directUrl: '',/);
+});
