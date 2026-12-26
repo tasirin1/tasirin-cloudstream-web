@@ -358,6 +358,7 @@ const POSTER_PROVIDER_HOSTS = [
   ['tube8', ['t8cdn.com', 'tube8.com']],
   ['porntrex', ['cdntrex.com', 'porntrex.com']],
   ['sexvid', ['sexvid.xxx', 'ahcdn.com']],
+  ['eporner', ['eporner.com']],
 ];
 function posterProviderOf(host) {
   // Titik di ujung host (xvideos-cdn.com.) adalah host yang sama:
@@ -1338,7 +1339,7 @@ function createAppServer(options = {}) {
     'xvideos-cdn.com', 'xvideos.com', 'xnxx-cdn.com', 'xnxx.com',
     'phncdn.com', 'pornhub.com', 'rdtcdn.com', 'redtube.com',
     'ypncdn.com', 'youporn.com', 't8cdn.com', 'tube8.com',
-    'cdntrex.com', 'porntrex.com', 'sexvid.xxx', 'ahcdn.com',
+    'cdntrex.com', 'porntrex.com', 'sexvid.xxx', 'ahcdn.com', 'eporner.com',
     ...(process.env.CUSTOM_PROVIDER_URL
       ? [hostOf(process.env.CUSTOM_PROVIDER_URL)] : []),
     ...String(process.env.PROXY_ALLOWED_HOSTS || '').split(',')
@@ -1799,7 +1800,7 @@ function createAppServer(options = {}) {
       derivedProvider !== 'lainnya';
     const meta = {
       adult: Boolean(derivedAdult || body.adult === true ||
-        ['xvideos','xnxx','pornhub','redtube','youporn','tube8','porntrex','sexvid']
+        ['xvideos','xnxx','pornhub','redtube','youporn','tube8','porntrex','sexvid','eporner']
           .includes(String(body.provider || '').toLowerCase())),
       provider: cleanText(derivedAdult ? derivedProvider
         : body.provider, 40),

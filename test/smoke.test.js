@@ -234,7 +234,7 @@ test('registry provider: MovieBox terdaftar dengan antarmuka CloudStream', () =>
   const providers = require('../providers');
   assert.deepEqual(providers.list().map((p) => p.id),
     ['moviebox', 'moviebox-web', 'xvideos', 'xnxx', 'pornhub', 'redtube', 'youporn',
-      'tube8', 'porntrex', 'sexvid']);
+      'tube8', 'porntrex', 'sexvid', 'eporner']);
   const provider = providers.get('moviebox');
   for (const fn of ['sections', 'home', 'search', 'detail', 'loadLinks']) {
     assert.equal(typeof provider[fn], 'function', fn);

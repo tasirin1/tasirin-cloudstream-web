@@ -41,6 +41,7 @@ register(require('./youporn'));
 register(require('./tube8'));
 register(require('./porntrex'));
 register(require('./sexvid'));
+register(require('./eporner'));
 const custom = require('./custom');
 if (custom) register(custom);
 
