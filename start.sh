@@ -27,7 +27,7 @@ if timeout 15 wgcf register --accept-tos >/dev/null 2>&1 && timeout 15 wgcf gene
   wireproxy -c /tmp/wireproxy.conf >/tmp/wireproxy.log 2>&1 &
   WARP_PID=$!
   WARP_OK=0
-  for i in 1 2 3 4 5; do
+  for i in $(seq 1 20); do
     sleep 2
     if wget -qO- -T 3 -Y on -e https_proxy=http://127.0.0.1:25345 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -q warp=on; then
       WARP_OK=1
