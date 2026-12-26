@@ -681,11 +681,49 @@ function selectedCaption() {
   return opt && opt.value ? { lang: opt.textContent, url: opt.value } : null;
 }
 
+// Pilihan kualitas di dalam player ala YouTube: tombol gear di pojok
+// player membuka menu overlay di dalam player-wrap (ikut fullscreen).
+function closeQualityMenu() {
+  const menu = $('player-quality-menu');
+  if (menu) menu.classList.add('hidden');
+  const gear = $('player-quality');
+  if (gear) gear.setAttribute('aria-expanded', 'false');
+}
 function clearPlayerSources() {
-  const box = $('player-sources');
-  if (!box) return;
-  box.innerHTML = '';
-  box.classList.add('hidden');
+  closeQualityMenu();
+  const list = $('player-quality-list');
+  if (list) list.innerHTML = '';
+  const gear = $('player-quality');
+  if (gear) { gear.classList.add('hidden'); gear.textContent = '⚙'; }
+}
+function renderPlayerQuality(labels, onPick) {
+  const list = $('player-quality-list');
+  const gear = $('player-quality');
+  if (!list || !gear) return;
+  list.innerHTML = '';
+  labels.forEach((label, index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'menuitemradio');
+    btn.setAttribute('aria-checked', 'false');
+    btn.textContent = label;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeQualityMenu();
+      onPick(index);
+    });
+    list.appendChild(btn);
+  });
+  gear.classList.toggle('hidden', !labels.length);
+}
+function markPlayerQuality(index, quality) {
+  const list = $('player-quality-list');
+  if (list) [...list.children].forEach((btn, i) => {
+    btn.classList.toggle('active', i === index);
+    btn.setAttribute('aria-checked', String(i === index));
+  });
+  const gear = $('player-quality');
+  if (gear) gear.textContent = quality ? `⚙ ${quality}p` : '⚙';
 }
 let lastRemoteState = null;
 let currentStateKey = '';
@@ -1262,13 +1300,11 @@ async function openDetail(item, directPlay = false) {
   body.appendChild(head);
   }
 
-  // Direct XVideos: tombol sumber/resolusi tinggal di player.
-  const sourceBox = direct ? $('player-sources')
-    : document.createElement('div');
-  if (direct) {
-    sourceBox.classList.remove('hidden');
-    sourceBox.innerHTML = '';
-  } else {
+  // Direct XVideos: tidak ada tombol sumber di bawah player; pilihan
+  // resolusi tinggal di menu gear di dalam player. sourceBox direct
+  // hanya wadah lepas (tidak masuk DOM) buat pesan loading/error.
+  const sourceBox = document.createElement('div');
+  if (!direct) {
     sourceBox.innerHTML = '<p class="muted">Pilih episode di bawah, sumber putarnya muncul di sini.</p>';
     body.appendChild(sourceBox);
   }
@@ -1281,8 +1317,7 @@ async function openDetail(item, directPlay = false) {
     sel0.value = '';
     delete sel0.dataset.prev;
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
-    if (direct) sourceBox.classList.remove('hidden');
-    else sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!direct) sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
       const client = window.Providers && window.Providers.get(providerId);
       const data = client
@@ -1354,6 +1389,8 @@ async function openDetail(item, directPlay = false) {
       const list = document.createElement('div');
       list.className = 'sources';
       const sourceButtons = [];
+      const sourceLabels = [];
+      let sourceStarted = false;
       const attempt = async (index, startAt = 0, wasPaused = false) => {
         cancelAutoNext();
         if (!amHost && hostId && hostId !== myId) {
@@ -1363,8 +1400,11 @@ async function openDetail(item, directPlay = false) {
           return;
         }
         const seq = ++applySeq;
+        sourceStarted = true;
         sourceButtons.forEach((btn, i) =>
           btn.classList.toggle('active', i === index));
+        markPlayerQuality(index,
+          data.sources[index] && data.sources[index].quality);
         if (attemptCleanup) attemptCleanup();
         let source = data.sources[index];
         if (source && source.proxyPending &&
@@ -1392,7 +1432,6 @@ async function openDetail(item, directPlay = false) {
           return;
         }
         currentAdult = isAdult;
-        if (!direct) clearPlayerSources();
         resumeKey = `resume:${providerId}:${detail.detailPath}:${se}:${ep}`;
         resumeArmedKey = ''; // aktif lagi hanya sesudah metadata siap
         // Ganti resolusi di player: lanjut dari posisi yang sama.
@@ -1516,14 +1555,19 @@ async function openDetail(item, directPlay = false) {
         btn.textContent = `${source.label} ${source.quality ? source.quality + 'p' : ''}` +
           `${source.codec ? ' (' + source.codec + ')' : ''}` +
           `${['mp4', 'm3u8', 'mkv', 'mpd'].includes(ext) ? ' .' + ext : ''}`;
+        sourceLabels.push(btn.textContent);
         btn.addEventListener('click', () => direct
           ? attempt(index, player.currentTime || 0, player.paused)
           : attempt(index));
         sourceButtons.push(btn);
         list.appendChild(btn);
       });
-      if (direct) sourceBox.append(list);
-      else sourceBox.append(heading, list);
+      if (!direct) sourceBox.append(heading, list);
+      // Menu gear di dalam player buat semua provider; ganti
+      // resolusi sesudah mulai memutar mempertahankan posisi+jeda.
+      renderPlayerQuality(sourceLabels, (index) => sourceStarted
+        ? attempt(index, player.currentTime || 0, player.paused)
+        : attempt(index));
       if (autoPlay && data.sources.length) attempt(0);
     } catch (err) {
       if (seq !== sourcesSeq) return;
@@ -1691,6 +1735,7 @@ const fmtTime = (sec) => {
 };
 const canControl = () => amHost || !hostId || hostId === myId;
 function setControlsHidden(hidden) {
+  if (hidden) closeQualityMenu();
   $('player-wrap').classList.toggle('controls-hidden', hidden);
   const controls = $('player-controls');
   if (hidden && controls.contains(document.activeElement)) {
@@ -1709,6 +1754,8 @@ function showControls() {
   setControlsHidden(false);
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(() => {
+    const menu = $('player-quality-menu');
+    if (menu && !menu.classList.contains('hidden')) return; // menu terbuka
     if (!player.paused) setControlsHidden(true);
   }, 3000);
 }
@@ -1820,6 +1867,15 @@ $('player-danmaku').addEventListener('click', () => {
   localStore.set('danmaku', danmakuOn ? 'on' : 'off');
   refreshPlayerUi();
 });
+$('player-quality').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const menu = $('player-quality-menu');
+  const opening = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !opening);
+  $('player-quality').setAttribute('aria-expanded', String(opening));
+  showControls();
+});
+$('player-quality-menu').addEventListener('click', (e) => e.stopPropagation());
 $('player-full').addEventListener('click', () => {
   const wrap = $('player-wrap');
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -1850,5 +1906,6 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'ArrowLeft') seekBy(-10);
   else if (e.key === 'ArrowRight') seekBy(10);
   else if (e.key === 'f') $('player-full').click();
+  else if (e.key === 'Escape') closeQualityMenu();
 });
 refreshPlayerUi();

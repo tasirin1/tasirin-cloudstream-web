@@ -507,7 +507,7 @@ test('katalog xvideos thumbnail 16:9 ala YouTube, lain tetap poster', () => {
   assert.match(css, /\.movie-card img \{ aspect-ratio: 2\/3; object-fit: cover;/);
 });
 
-test('xvideos klik thumbnail langsung putar, resolusi di player saja', () => {
+test('xvideos klik thumbnail langsung putar, resolusi menu gear di dalam player', () => {
   const fs = require('fs');
   const app = fs.readFileSync('public/app.js', 'utf8');
   const html = fs.readFileSync('public/index.html', 'utf8');
@@ -522,13 +522,22 @@ test('xvideos klik thumbnail langsung putar, resolusi di player saja', () => {
   // Sumber terbaik otomatis: terurut HLS (m3u8) sebelum MP4, autoPlay.
   assert.match(app, /extOf\(s\) === 'm3u8' \? 1 : 2/);
   assert.match(app, /if \(direct\) \{\s*\/\/ Sumber sudah terurut HLS dulu[^\n]*\n\s*loadSources\(0, 0, '', true\);/);
-  // Tombol sumber/resolusi ada di player, aktif ditandai, ganti
-  // resolusi mempertahankan posisi + status jeda.
-  assert.ok(html.includes('id="player-sources"'));
-  assert.match(app, /const sourceBox = direct \? \$\('player-sources'\)/);
+  // Pilihan resolusi di dalam player ala YouTube: tombol gear di
+  // pojok player + menu overlay di dalam player-wrap (ikut
+  // fullscreen), bukan tombol di bawah player.
+  assert.ok(!html.includes('player-sources'));
+  assert.ok(html.indexOf('id="player-quality"') <
+    html.indexOf('id="player-full"'));
+  assert.ok(html.indexOf('id="player-quality-menu"') >
+    html.indexOf('id="player-controls"'));
+  assert.ok(html.indexOf('id="player-quality-menu"') <
+    html.indexOf('id="now-playing"'));
+  assert.match(app, /renderPlayerQuality\(sourceLabels/);
   assert.match(app, /attempt\(index, player\.currentTime \|\| 0, player\.paused\)/);
-  assert.match(app, /btn\.classList\.toggle\('active', i === index\)/);
-  assert.match(css, /#player-sources button\.active/);
+  assert.match(app, /markPlayerQuality\(index,/);
+  assert.match(app, /\$\('player-quality'\)\.addEventListener\('click'/);
+  assert.match(css, /#player-quality-menu\{position:absolute/);
+  assert.match(css, /#player-quality-list button\.active/);
   // Berhenti / film host baru membersihkan tombol lokal lama.
   assert.match(app, /clearPlayerSources\(\);\s*\$\('player-box'\)\.classList\.add\('hidden'\)/);
 });

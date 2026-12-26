@@ -525,6 +525,15 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 .movie-card.thumb-card h3{font-size:.9rem;line-height:1.3;min-height:0}
 .movie-card.thumb-card p{font-size:.76rem}
 
-/* XVideos langsung putar: pilihan sumber/resolusi di player saja. */
-#player-sources{margin:.35rem .8rem .6rem}
-#player-sources button.active{background:#2f6b4a;border-color:#57b47e;color:#fff;font-weight:700}
+/* Pilihan sumber/resolusi di dalam player ala YouTube: tombol gear
+   di pojok player, menu overlay di dalam player (ikut fullscreen
+   karena player-wrap yang fullscreen). Bukan tombol di bawah player. */
+#player-quality{background:rgba(0,0,0,.45);border:0;color:#fff;border-radius:999px;min-height:40px;padding:.2rem .7rem;font-size:.85rem;font-weight:700}
+#player-quality.hidden{display:none}
+#player-quality-menu{position:absolute;right:.6rem;bottom:3.4rem;z-index:8;min-width:190px;max-width:min(78vw,280px);max-height:62%;overflow:auto;background:rgba(10,12,20,.92);border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:.45rem;box-shadow:0 10px 32px rgba(0,0,0,.55)}
+#player-quality-menu.hidden{display:none}
+#player-quality-menu p{margin:.15rem .45rem .4rem;color:#fff;font-size:.82rem;font-weight:700}
+#player-quality-list{display:flex;flex-direction:column;gap:.2rem}
+#player-quality-list button{background:transparent;border:0;color:#e8ecf4;text-align:left;border-radius:8px;padding:.55rem .6rem;font-size:.86rem;min-height:0}
+#player-quality-list button:hover,#player-quality-list button:focus-visible{background:rgba(255,255,255,.12)}
+#player-quality-list button.active{background:#2f6b4a;color:#fff;font-weight:700}
