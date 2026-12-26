@@ -985,6 +985,9 @@ async function loadBrowse(append, manual = false) {
   }
   $('browse-title').textContent = browseMode.name;
   $('browse-error').textContent = '';
+  // XVideos thumbnail lebar ala YouTube, provider lain poster tegak.
+  $('movie-grid').classList.toggle('thumb-grid',
+    (browseMode.providerId || activeProviderId) === 'xvideos');
   if (!append) { clearObserved($('movie-grid')); $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>'; }
   const page = append ? browseMode.page + 1 : browseMode.page;
   const api = providerApi(browseMode.providerId || activeProviderId);
@@ -1064,7 +1067,9 @@ async function loadBrowse(append, manual = false) {
 function movieCard(item, adult = false) {
   const card = document.createElement('button');
   card.type = 'button';
-  card.className = 'movie-card';
+  // XVideos: thumbnail 16:9 di atas, judul di bawah (ala YouTube).
+  const isThumb = item.provider === 'xvideos';
+  card.className = isThumb ? 'movie-card thumb-card' : 'movie-card';
   const img = document.createElement('img');
   img.alt = '';
   img.loading = 'lazy';
@@ -1074,11 +1079,27 @@ function movieCard(item, adult = false) {
   const title = document.createElement('h3');
   title.textContent = item.title;
   const sub = document.createElement('p');
-  sub.textContent = [(item.adult || adult) ? '🔞 18+' : '', item.year,
-    item.type === 'series' ? 'Series' : 'Film',
-    item.rating ? `★ ${item.rating}` : ''].filter(Boolean).join(' · ');
+  sub.textContent = isThumb
+    ? '🔞 18+'
+    : [(item.adult || adult) ? '🔞 18+' : '', item.year,
+      item.type === 'series' ? 'Series' : 'Film',
+      item.rating ? `★ ${item.rating}` : ''].filter(Boolean).join(' · ');
   meta.append(title, sub);
-  card.append(img, meta);
+  if (isThumb) {
+    const wrap = document.createElement('div');
+    wrap.className = 'thumb-wrap';
+    wrap.appendChild(img);
+    // Durasi XVideos tersimpan di year: tampil badge di thumbnail.
+    if (item.year) {
+      const badge = document.createElement('span');
+      badge.className = 'thumb-duration';
+      badge.textContent = item.year;
+      wrap.appendChild(badge);
+    }
+    card.append(wrap, meta);
+  } else {
+    card.append(img, meta);
+  }
   const marked = { ...item, adult: Boolean(item.adult || adult) };
   card.addEventListener('click', () => openDetail(marked));
   return card;

@@ -510,3 +510,17 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
   .danmaku-msg{display:none;animation:none}
   .spinner{animation-duration:2s}
 }
+
+/* Katalog XVideos: thumbnail lebar 16:9 ala YouTube, judul di bawah.
+   Hanya .thumb-grid (provider xvideos); katalog lain tetap poster. */
+#movie-grid.thumb-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:.9rem .6rem}
+@media(min-width:900px){
+  #movie-grid.thumb-grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))!important;gap:1.1rem .8rem}
+}
+.movie-card.thumb-card{background:transparent;border:0;border-radius:0;overflow:visible}
+.movie-card.thumb-card .thumb-wrap{position:relative;border-radius:12px;overflow:hidden;background:#1b2230}
+#movie-grid.thumb-grid .movie-card.thumb-card img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;object-position:center;display:block}
+.movie-card.thumb-card .thumb-duration{position:absolute;right:.35rem;bottom:.35rem;background:rgba(0,0,0,.78);color:#fff;font-size:.68rem;font-weight:600;line-height:1;padding:.22rem .35rem;border-radius:5px;pointer-events:none}
+.movie-card.thumb-card .meta{padding:.5rem .1rem 0}
+.movie-card.thumb-card h3{font-size:.9rem;line-height:1.3;min-height:0}
+.movie-card.thumb-card p{font-size:.76rem}

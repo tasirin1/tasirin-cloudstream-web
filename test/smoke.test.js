@@ -492,3 +492,17 @@ test('provider xvideos: 18+, parser katalog/detail/sumber', () => {
   assert.ok(server.includes('provider.adult'), 'gerbang 18+ hilang');
   assert.ok(server.includes('xvideos-cdn.com'), 'allowlist CDN hilang');
 });
+
+test('katalog xvideos thumbnail 16:9 ala YouTube, lain tetap poster', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  const css = fs.readFileSync('public/style.css', 'utf8');
+  // Grid lebar hanya saat provider xvideos, kartu thumb hanya item xvideos.
+  assert.match(app, /classList\.toggle\('thumb-grid',\s*\(browseMode\.providerId \|\| activeProviderId\) === 'xvideos'\)/);
+  assert.match(app, /const isThumb = item\.provider === 'xvideos'/);
+  assert.match(app, /thumb-duration/);
+  assert.match(css, /#movie-grid\.thumb-grid\{grid-template-columns:repeat\(2/);
+  assert.match(css, /\.thumb-card img\{[^}]*aspect-ratio:16\/9;object-fit:cover/);
+  // Poster tegak katalog lain tidak berubah.
+  assert.match(css, /\.movie-card img \{ aspect-ratio: 2\/3; object-fit: cover;/);
+});
