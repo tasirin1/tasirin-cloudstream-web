@@ -318,3 +318,10 @@ test('history: halaman sendiri lewat tombol sidebar, bukan di beranda', () => {
   assert.match(app, /open-history.*showView\('history'\)/s);
   assert.match(html, /#movie-grid,#history-grid\{[^}]*repeat\(4,/);
 });
+
+test('beranda: auto muat lagi saat scroll (IntersectionObserver + guard)', () => {
+  const app = require('fs').readFileSync('public/app.js', 'utf8');
+  assert.match(app, /new IntersectionObserver/);
+  assert.match(app, /rootMargin: '600px 0px'/);
+  assert.match(app, /if \(append && \(browseLoading \|\| !browseHasMore\)\) return;/);
+});

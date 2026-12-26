@@ -599,8 +599,31 @@ $('search-form').addEventListener('submit', (e) => {
 });
 $('load-more').addEventListener('click', () => loadBrowse(true));
 
+// Auto muat lagi saat scroll mendekati bawah (tombol tetap ada buat
+// cadangan/manual). Observer menembak sebelum tombol benar-benar terlihat.
+let browseLoading = false;
+let browseHasMore = false;
+function maybeAutoLoadMore() {
+  if (!browseHasMore || browseLoading) return;
+  if ($('browse-view').classList.contains('hidden')) return;
+  if (document.body.classList.contains('playing')) return;
+  const rect = $('load-more').getBoundingClientRect();
+  if (rect.top < window.innerHeight + 600) loadBrowse(true);
+}
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) maybeAutoLoadMore();
+  }, { rootMargin: '600px 0px' }).observe($('load-more'));
+}
+
 async function loadBrowse(append) {
+  if (append && (browseLoading || !browseHasMore)) return;
   const seq = ++browseSeq;
+  browseLoading = true;
+  if (append) {
+    $('load-more').disabled = true;
+    $('load-more').textContent = 'Memuat…';
+  }
   $('browse-title').textContent = browseMode.name;
   $('browse-error').textContent = '';
   if (!append) $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>';
@@ -618,11 +641,22 @@ async function loadBrowse(append) {
     }
     browseMode.page = page;
     (Array.isArray(data.items) ? data.items : []).forEach((item) => $('movie-grid').appendChild(movieCard(item)));
-    $('load-more').classList.toggle('hidden', !(Array.isArray(data.items) && data.items.length >= 10));
+    browseHasMore = Array.isArray(data.items) && data.items.length >= 10;
+    $('load-more').classList.toggle('hidden', !browseHasMore);
   } catch (err) {
     if (seq !== browseSeq) return;
+    if (append) browseHasMore = false; // auto berhenti, tombol buat coba lagi
     if (!append) $('movie-grid').innerHTML = '';
     $('browse-error').textContent = `Film gagal dimuat: ${err.message}`;
+    $('load-more').classList.toggle('hidden', !append);
+  } finally {
+    if (seq === browseSeq) {
+      browseLoading = false;
+      $('load-more').disabled = false;
+      $('load-more').textContent = 'Muat lagi';
+      // Masih dekat bawah sesudah muat? Lanjut halaman berikut sendiri.
+      if (append && browseHasMore) setTimeout(maybeAutoLoadMore, 50);
+    }
   }
 }
 
