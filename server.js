@@ -311,6 +311,25 @@ function publicState(state, now = Date.now()) {
   };
 }
 
+const POSTER_PROVIDER_HOSTS = [
+  ['moviebox', ['hakunaymatata.com', 'aoneroom.com', 'inmoviebox.com']],
+  ['xvideos', ['xvideos-cdn.com', 'xvideos.com']],
+  ['xnxx', ['xnxx-cdn.com', 'xnxx.com']],
+  ['pornhub', ['phncdn.com', 'pornhub.com']],
+  ['redtube', ['rdtcdn.com', 'redtube.com']],
+  ['youporn', ['ypncdn.com', 'youporn.com']],
+  ['tube8', ['t8cdn.com', 'tube8.com']],
+  ['porntrex', ['cdntrex.com', 'porntrex.com']],
+  ['sexvid', ['sexvid.xxx', 'ahcdn.com']],
+];
+function posterProviderOf(host) {
+  const h = String(host || '').toLowerCase();
+  for (const [provider, domains] of POSTER_PROVIDER_HOSTS) {
+    if (domains.some((d) => h === d || h.endsWith(`.${d}`))) return provider;
+  }
+  return 'lainnya';
+}
+
 function createAppServer(options = {}) {
   const repos = options.repos || parseRepos(process.env.EXTENSION_REPOS);
   const fetchFn = options.fetchFn || fetch;
@@ -335,7 +354,8 @@ function createAppServer(options = {}) {
     next();
   });
   app.use((req, res, next) => {
-    if (!req.path.startsWith('/api/') || req.path.startsWith('/api/stream/')) {
+    if (!req.path.startsWith('/api/') || req.path.startsWith('/api/stream/') ||
+        req.path === '/api/poster') {
       next();
       return;
     }
@@ -499,6 +519,31 @@ function createAppServer(options = {}) {
     res.json({ ok: true });
   });
 
+  // Browser melaporkan thumbnail termuat/gagal secara batch (bukan
+  // per gambar): ringkasan per provider+host, tanpa URL/judul.
+  app.post('/api/movie/thumbnail-log', rateLimit('thumbnail-log', 60),
+    requireRoomToken, express.json({ limit: '16kb' }), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const batches = (Array.isArray(body.batches) ? body.batches : [])
+      .slice(0, 20).map((x) => ({
+        provider: cleanText(x && x.provider, 30).replace(/[^a-z0-9_-]/gi, ''),
+        host: cleanText(x && x.host, 80).replace(/[^a-z0-9.-]/gi, ''),
+        ok: Math.min(500, Math.max(0, parseInt(x && x.ok, 10) || 0)),
+        fail: Math.min(500, Math.max(0, parseInt(x && x.fail, 10) || 0)),
+        missing: Math.min(500, Math.max(0, parseInt(x && x.missing, 10) || 0)),
+      })).filter((x) => x.ok || x.fail || x.missing);
+    if (batches.length) {
+      logEvent('thumbnail-client', {
+        room: req.roomToken.room,
+        ok: batches.reduce((n, x) => n + x.ok, 0),
+        fail: batches.reduce((n, x) => n + x.fail, 0),
+        missing: batches.reduce((n, x) => n + x.missing, 0),
+        batches,
+      });
+    }
+    res.json({ ok: true });
+  });
+
   let catalogCache = null;
   let catalogCacheAt = 0;
   let catalogRetryAt = 0;
@@ -620,6 +665,23 @@ function createAppServer(options = {}) {
         ...(count === undefined ? {} : { count }),
         ...(data && data.title ? { title: cleanText(data.title, 80) } : {}),
       });
+      // Katalog keluar != thumbnail termuat: catat berapa item punya
+      // poster + host CDN-nya, buat dicocokkan thumbnail-summary/client.
+      if (data && Array.isArray(data.items)) {
+        const hosts = {};
+        let withPoster = 0;
+        for (const item of data.items) {
+          const host = hostOf(item && item.poster);
+          if (host) { withPoster++; hosts[host] = (hosts[host] || 0) + 1; }
+        }
+        logEvent('catalog-thumbnails', {
+          provider: cleanText((req.path.match(/provider\/([^/]+)/) || [])[1] || 'moviebox', 30),
+          path: req.path, count: data.items.length, withPoster,
+          missing: data.items.length - withPoster,
+          hosts: Object.fromEntries(Object.entries(hosts)
+            .sort((a, b) => b[1] - a[1]).slice(0, 8)),
+        });
+      }
       if (count === 0) res.set('cache-control', 'no-store');
       res.json(data);
     } catch (err) {
@@ -839,6 +901,52 @@ function createAppServer(options = {}) {
   let activePosters = 0;
   const POSTER_MAX_BYTES = 3 * 1024 * 1024;
   const POSTER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+  // Deteksi thumbnail termuat/gagal tanpa banjir log per gambar:
+  // hasil poster diagregasi per provider+host, diringkas tiap
+  // 25 hasil atau 15 detik (thumbnail-summary). Kegagalan upstream
+  // tetap satu baris poster-fail lengkap provider/host/status/alasan.
+  const posterStats = new Map();
+  let posterPending = 0;
+  let posterWindowStart = Date.now();
+  function flushPosterStats(reason) {
+    if (!posterPending) return;
+    const rows = [...posterStats.values()];
+    const sum = (k) => rows.reduce((n, x) => n + x[k], 0);
+    logEvent('thumbnail-summary', {
+      reason, windowMs: Date.now() - posterWindowStart,
+      total: posterPending, ok: sum('ok'), cache: sum('cache'),
+      stale: sum('stale'), fail: sum('fail'), negative: sum('negative'),
+      busy: sum('busy'), invalid: sum('invalid'),
+      byProviderHost: rows,
+    });
+    posterStats.clear();
+    posterPending = 0;
+    posterWindowStart = Date.now();
+  }
+  const posterFlushTimer = setInterval(() => flushPosterStats('interval'), 15000);
+  posterFlushTimer.unref();
+  function notePoster(host, result, extra = {}) {
+    const provider = posterProviderOf(host);
+    const key = `${provider}|${host || '-'}`;
+    let row = posterStats.get(key);
+    if (!row) {
+      row = { provider, host: host || '-', total: 0, ok: 0, cache: 0,
+        stale: 0, fail: 0, negative: 0, busy: 0, invalid: 0,
+        upstream: {}, reasons: {}, bytes: 0, maxDurationMs: 0 };
+      posterStats.set(key, row);
+    }
+    row.total++;
+    if (row[result] !== undefined) row[result]++;
+    if (extra.upstreamStatus) {
+      const st = String(extra.upstreamStatus);
+      row.upstream[st] = (row.upstream[st] || 0) + 1;
+    }
+    if (extra.reason) row.reasons[extra.reason] = (row.reasons[extra.reason] || 0) + 1;
+    row.bytes += Number(extra.bytes) || 0;
+    row.maxDurationMs = Math.max(row.maxDurationMs, Number(extra.durationMs) || 0);
+    posterPending++;
+    if (posterPending >= 25) flushPosterStats('batch');
+  }
   function clampPosterBytes(context) {
     if (posterCacheBytes < 0) {
       logEvent('poster-cache-drift', { context, bytes: posterCacheBytes });
@@ -886,28 +994,40 @@ function createAppServer(options = {}) {
       headers.referer = 'https://www.sexvid.xxx/';
     }
     // Upstream poster sesekali gagal sesaat: coba dua kali.
+    const started = Date.now();
     let upstream = null;
     let failStatus = 0;
+    let failReason = 'fetch-error';
+    let attempts = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
+      attempts++;
       try {
         ({ res: upstream } = await fetchPublic(url, { headers }));
         if (upstream.ok) break;
         failStatus = upstream.status;
+        failReason = 'upstream-status';
         if (upstream.body) upstream.body.cancel().catch(() => {});
         upstream = null;
-      } catch { upstream = null; }
+      } catch { upstream = null; failReason = 'fetch-error'; }
     }
-    if (!upstream) {
-      logEvent('poster-fail', { host, status: failStatus });
-      return null;
-    }
+    const fail = (reason, status = failStatus) => {
+      logEvent('poster-fail', {
+        provider: posterProviderOf(host), host, status, reason,
+        attempts, durationMs: Date.now() - started,
+      });
+      return { failed: true, upstreamStatus: status, reason,
+        durationMs: Date.now() - started };
+    };
+    if (!upstream) return fail(failReason);
     const type = (upstream.headers.get('content-type') || '')
       .split(';')[0].trim().toLowerCase();
     const declared = Number(upstream.headers.get('content-length')) || 0;
     if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(type) ||
         declared > POSTER_MAX_BYTES || !upstream.body) {
       if (upstream.body) upstream.body.cancel().catch(() => {});
-      return null;
+      return fail(!upstream.body ? 'no-body'
+        : declared > POSTER_MAX_BYTES ? 'too-large' : `bad-type:${type || '-'}`,
+        upstream.status);
     }
     // Baca streaming dengan cap + idle timeout: body raksasa/lambat
     // diputus di tengah, tidak ditampung dulu baru ditolak.
@@ -921,20 +1041,25 @@ function createAppServer(options = {}) {
         total += value.length;
         if (total > POSTER_MAX_BYTES) {
           await reader.cancel().catch(() => {});
-          return null;
+          return fail('too-large', upstream.status);
         }
         chunks.push(Buffer.from(value));
       }
-    } catch { return null; }
+    } catch { return fail('read-error', upstream.status); }
     const buf = Buffer.concat(chunks);
     storePoster(url, type, buf);
-    return { type, buf };
+    return { type, buf, upstreamStatus: upstream.status,
+      durationMs: Date.now() - started };
   }
   app.get('/api/poster', rateLimit('poster', 600), requireRoomToken,
     async (req, res) => {
+      const started = Date.now();
       const url = String(req.query.u || '');
+      const host = hostOf(url);
       const cachedPoster = posterCache.get(url);
       if (cachedPoster && Date.now() - cachedPoster.at < 86400000) {
+        notePoster(host, 'cache', { bytes: cachedPoster.buf.length,
+          durationMs: Date.now() - started });
         posterCache.delete(url);
         posterCache.set(url, cachedPoster);
         res.set('content-type', cachedPoster.type);
@@ -943,11 +1068,15 @@ function createAppServer(options = {}) {
       }
       if (!isHttpUrl(url) || url.length > 2000 ||
           isPrivateHost(hostOf(url))) {
+        notePoster(host, 'invalid', { reason: 'invalid-url',
+          durationMs: Date.now() - started });
         return res.status(400).json({ error: 'poster tidak valid' });
       }
       // Negative-cache singkat: poster yang baru gagal tidak
       // ditembak ulang beruntun oleh retry klien/grid berikutnya.
       if ((posterFailUntil.get(url) || 0) > Date.now() && !cachedPoster) {
+        notePoster(host, 'negative', { reason: 'negative-cache',
+          durationMs: Date.now() - started });
         return res.status(502).json({ error: 'poster gagal' });
       }
       // Dedupe in-flight: permintaan kembar berbagi satu fetch,
@@ -955,10 +1084,14 @@ function createAppServer(options = {}) {
       let entry = posterInFlight.get(url);
       if (entry && entry.followers >= 64) {
         if (cachedPoster) {
+          notePoster(host, 'stale', { reason: 'busy-stale',
+            bytes: cachedPoster.buf.length, durationMs: Date.now() - started });
           res.set('content-type', cachedPoster.type);
           res.set('cache-control', 'no-cache');
           return res.send(cachedPoster.buf);
         }
+        notePoster(host, 'busy', { reason: 'busy',
+          durationMs: Date.now() - started });
         return res.status(429).json({ error: 'poster sibuk, tunggu sebentar' });
       }
       if (!entry) {
@@ -973,20 +1106,31 @@ function createAppServer(options = {}) {
         activePosters++;
         entry = { followers: 0, promise: null };
         entry.promise = fetchPoster(url)
-          .catch(() => null)
+          .catch(() => ({ failed: true, reason: 'fetch-error' }))
           .finally(() => {
             activePosters--;
             posterInFlight.delete(url);
           });
         posterInFlight.set(url, entry);
       } else entry.followers++;
-      const fresh = await entry.promise;
+      const fetched = await entry.promise;
+      const fresh = fetched && !fetched.failed ? fetched : null;
       const serve = fresh || posterCache.get(url) || cachedPoster;
       if (!serve) {
+        notePoster(host, 'fail', {
+          upstreamStatus: fetched && fetched.upstreamStatus,
+          reason: (fetched && fetched.reason) || 'fetch-error',
+          durationMs: Date.now() - started,
+        });
         if (posterFailUntil.size > 1000) posterFailUntil.clear();
         posterFailUntil.set(url, Date.now() + 30000);
         return res.status(502).json({ error: 'poster gagal' });
       }
+      notePoster(host, fresh ? 'ok' : 'stale', {
+        upstreamStatus: fetched && fetched.upstreamStatus,
+        reason: fresh ? '' : (fetched && fetched.reason) || 'stale-cache',
+        bytes: serve.buf.length, durationMs: Date.now() - started,
+      });
       posterFailUntil.delete(url);
       res.set('content-type', serve.type);
       // Poster basi jangan dikunci browser 24 jam: upstream pulih,
@@ -1859,4 +2003,5 @@ if (require.main === module) {
 module.exports = {
   createAppServer, parseRepos, normalizePlugin, fetchCatalog, cleanRoomCode,
   sourceKind, directEligible, isPrivateHost, guardedLookup, clientIpFromXff,
+  posterProviderOf,
 };

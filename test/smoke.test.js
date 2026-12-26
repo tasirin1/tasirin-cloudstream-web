@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
-const { createAppServer, parseRepos, fetchCatalog, sourceKind, directEligible } = require('../server');
+const { createAppServer, parseRepos, fetchCatalog, sourceKind, directEligible, posterProviderOf } = require('../server');
 
 test('parseRepos: env kosong pakai bawaan, env terisi dipisah koma/baris', () => {
   assert.equal(parseRepos('').length, 1);
@@ -694,4 +694,60 @@ test('provider dewasa baru: redtube/youporn/tube8/porntrex/sexvid 18+', async ()
     'sexvid.xxx']) {
     assert.ok(server.includes(h), `allowlist ${h} hilang`);
   }
+});
+
+test('log thumbnail: ringkasan provider/host + batch klien', async (t) => {
+  assert.equal(posterProviderOf('cdn77.xvideos-cdn.com'), 'xvideos');
+  assert.equal(posterProviderOf('ei.rdtcdn.com'), 'redtube');
+  assert.equal(posterProviderOf('pix.phncdn.com'), 'pornhub');
+  assert.equal(posterProviderOf('cdn1.sexvid.xxx'), 'sexvid');
+  assert.equal(posterProviderOf('img.hakunaymatata.com'), 'moviebox');
+  assert.equal(posterProviderOf('lain.example'), 'lainnya');
+  const serverSrc = require('fs').readFileSync('server.js', 'utf8');
+  const appSrc = require('fs').readFileSync('public/app.js', 'utf8');
+  // Server: ringkasan agregat, katalog, kegagalan lengkap; poster
+  // tidak lagi banjir baris http per gambar.
+  assert.match(serverSrc, /thumbnail-summary/);
+  assert.match(serverSrc, /catalog-thumbnails/);
+  assert.match(serverSrc, /poster-fail[\s\S]{0,200}provider: posterProviderOf/);
+  assert.match(serverSrc, /req\.path === '\/api\/poster'/);
+  // Klien: batch img onload/onerror, bukan laporan per gambar.
+  assert.match(appSrc, /thumbnail-log/);
+  assert.match(appSrc, /thumbReportPending >= 20/);
+  assert.match(appSrc, /img\.onload = \(\) => markThumb\(img, 'ok'\)/);
+  assert.match(appSrc, /img\.onerror = \(\) => markThumb\(img, 'fail'\)/);
+  assert.match(appSrc, /pagehide', flushThumbReport/);
+  // Endpoint batch benar-benar mencatat ringkasan klien.
+  const { server, wss } = createAppServer({ repos: [] });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { wss.close(); server.close(); });
+  const port = server.address().port;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  t.after(() => ws.close());
+  await new Promise((r) => ws.once('open', r));
+  const joinedP = waitFor(ws, 'joined');
+  ws.send(JSON.stringify({ type: 'join', name: 'Tes', room: 'thumb1' }));
+  const joined = await joinedP;
+  const lines = [];
+  const origLog = console.log;
+  console.log = (...args) => lines.push(args.join(' '));
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/movie/thumbnail-log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+        'x-room-token': joined.roomToken },
+      body: JSON.stringify({ batches: [
+        { provider: 'xvideos', host: 'cdn77.xvideos-cdn.com', ok: 18, fail: 2, missing: 1 },
+        { provider: 'redtube', host: 'ei.rdtcdn.com', ok: 0, fail: 5, missing: 0 },
+      ] }),
+    });
+    assert.equal(res.status, 200);
+  } finally { console.log = origLog; }
+  const line = lines.find((x) => x.includes('thumbnail-client'));
+  assert.ok(line, 'log thumbnail-client tidak keluar');
+  const record = JSON.parse(line.replace(/^\[log\] /, ''));
+  assert.equal(record.ok, 18);
+  assert.equal(record.fail, 7);
+  assert.equal(record.missing, 1);
+  assert.equal(record.batches[1].provider, 'redtube');
 });

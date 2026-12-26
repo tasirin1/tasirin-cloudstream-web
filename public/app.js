@@ -156,19 +156,73 @@ function clearObserved(container) {
   }
   container.innerHTML = '';
 }
+// Laporan thumbnail termuat/gagal ke server secara batch: agregat
+// per provider+host, kirim tiap 20 hasil / 5 detik / halaman ditutup.
+// Tanpa URL/judul, tidak spam per gambar.
+const thumbReport = new Map();
+let thumbReportPending = 0;
+let thumbReportTimer = null;
+function flushThumbReport() {
+  if (thumbReportTimer) { clearTimeout(thumbReportTimer); thumbReportTimer = null; }
+  if (!thumbReportPending) return;
+  const batches = [...thumbReport.values()];
+  thumbReport.clear();
+  thumbReportPending = 0;
+  if (!roomToken) return;
+  apiFetch('/api/movie/thumbnail-log', {
+    method: 'POST', keepalive: true,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ batches }),
+  }).catch(() => {});
+}
+function noteThumb(provider, host, result) {
+  const key = `${provider || 'lainnya'}|${host || '-'}`;
+  let row = thumbReport.get(key);
+  if (!row) {
+    row = { provider: provider || 'lainnya', host: host || '-',
+      ok: 0, fail: 0, missing: 0 };
+    thumbReport.set(key, row);
+  }
+  row[result]++;
+  thumbReportPending++;
+  if (thumbReportPending >= 20) flushThumbReport();
+  else if (!thumbReportTimer) {
+    thumbReportTimer = setTimeout(flushThumbReport, 5000);
+  }
+}
+window.addEventListener('pagehide', flushThumbReport);
+function markThumb(img, result) {
+  if (img.dataset.thumbReported) return;
+  img.dataset.thumbReported = '1';
+  noteThumb(img.dataset.thumbProvider, img.dataset.thumbHost, result);
+}
 function loadPoster(img) {
   const url = img.dataset.posterUrl || '';
   if (!url) return;
   posterBlob(url).then((blobUrl) => {
-    if (blobUrl && img.isConnected) img.src = blobUrl;
+    if (!blobUrl) { markThumb(img, 'fail'); return; }
+    if (!img.isConnected) return;
+    img.onload = () => markThumb(img, 'ok');
+    img.onerror = () => markThumb(img, 'fail');
+    img.src = blobUrl;
+    if (img.complete && img.naturalWidth) markThumb(img, 'ok');
   });
 }
-function setPoster(img, url, eager = false) {
-  if (!url || isPrivateUrl(url)) return;
+function setPoster(img, url, eager = false, provider = '') {
+  img.dataset.thumbProvider = provider || activeProviderId;
+  if (!url) { markThumb(img, 'missing'); return; }
+  try { img.dataset.thumbHost = new URL(url, location.origin).hostname; }
+  catch { img.dataset.thumbHost = '-'; }
+  if (isPrivateUrl(url)) { markThumb(img, 'fail'); return; }
   try {
     const parsed = new URL(url, location.origin);
-    if (parsed.origin === location.origin) { img.src = parsed.pathname; return; }
-  } catch { return; }
+    if (parsed.origin === location.origin) {
+      img.onload = () => markThumb(img, 'ok');
+      img.onerror = () => markThumb(img, 'fail');
+      img.src = parsed.pathname;
+      return;
+    }
+  } catch { markThumb(img, 'fail'); return; }
   img.dataset.posterUrl = url;
   if (eager || !posterObserver) loadPoster(img);
   else posterObserver.observe(img);
@@ -1209,7 +1263,7 @@ function movieCard(item, adult = false, providerHint = '') {
   const img = document.createElement('img');
   img.alt = '';
   img.loading = 'lazy';
-  setPoster(img, item.poster);
+  setPoster(img, item.poster, false, item.provider || providerHint);
   const meta = document.createElement('div');
   meta.className = 'meta';
   const title = document.createElement('h3');
@@ -1299,7 +1353,7 @@ async function openDetail(item, directPlay = false) {
   head.className = 'detail-head';
   const img = document.createElement('img');
   img.alt = '';
-  setPoster(img, detail.poster, true);
+  setPoster(img, detail.poster, true, detail.provider || providerId);
   const info = document.createElement('div');
   const title = document.createElement('h2');
   title.textContent = detail.title;
