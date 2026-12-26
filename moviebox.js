@@ -20,7 +20,7 @@ const { Agent, fetch: undiciFetch } = require('undici');
 function is6to4Private(host) {
   // 2002:XXXX:YYYY:: membungkus IPv4 XXXX:YYYY; publik tetap boleh.
   const m = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/.exec(host);
-  if (!m) return true;
+  if (!m) return false;
   const a = parseInt(m[1], 16); const b = parseInt(m[2], 16);
   return isPrivateHost(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
 }
