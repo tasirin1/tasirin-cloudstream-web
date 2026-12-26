@@ -196,6 +196,7 @@ let bearer = '';
 let tokenPromise = null;
 let tokenFailUntil = 0;
 let regionBlockedUntil = 0;
+let regionBlockedAdultUntil = 0;
 
 // ------------------------------------------------------------------ signing
 
@@ -287,7 +288,9 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
   const bodyText = body == null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
   let lastError = null;
 
-  if (Date.now() < regionBlockedUntil) {
+  // Blokir region dipisah per mode: tab dewasa yang ditolak region
+  // tidak boleh meracuni katalog normal (dan sebaliknya).
+  if (Date.now() < (adult ? regionBlockedAdultUntil : regionBlockedUntil)) {
     throw new Error('MovieBox: Service not available in current region');
   }
   for (const host of HOSTS.slice(0, 4)) {
@@ -340,7 +343,8 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
     if (response.status === 403 && /not available in current region/i.test(text)) {
       // IP server di wilayah yang ditolak API mobile: semua host sama,
       // jangan bakar puluhan detik mencoba satu-satu tiap permintaan.
-      regionBlockedUntil = Date.now() + 10 * 60 * 1000;
+      if (adult) regionBlockedAdultUntil = Date.now() + 10 * 60 * 1000;
+      else regionBlockedUntil = Date.now() + 10 * 60 * 1000;
       break;
     }
     if (![403, 407, 429, 500, 502, 503, 504].includes(response.status)) break;
@@ -579,7 +583,9 @@ async function home(sectionKey, page = 1) {
       for (const list of extra) for (const item of list) {
         if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
       }
-      return items.length ? items : mobileSearch('hentai', page, true);
+      if (items.length) return items;
+      throw new Error('Konten 18+ ditolak region IP server MovieBox, ' +
+        'chip pencarian dewasa lain masih bisa dicoba');
     }
     const raw = deepSubjects(data);
     const codes = [];
