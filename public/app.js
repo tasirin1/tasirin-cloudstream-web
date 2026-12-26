@@ -334,6 +334,7 @@ function sendSync(action, extra = {}) {
 
 
 let playerErrorHandler = null;
+let lastEngineError = '';
 function stopEngines() {
   if (hls) { hls.destroy(); hls = null; }
   if (dash) { dash.reset(); dash = null; }
@@ -360,6 +361,7 @@ function loadVideo(url, extHint = '') {
   if (/\.m3u8($|\?)/i.test(url) && window.Hls && Hls.isSupported()) {
     hls = new Hls();
     hls.on(Hls.Events.ERROR, (event, data) => {
+      lastEngineError = `hls:${data && data.type}:${data && data.details}`;
       if (data && data.fatal && playerErrorHandler) playerErrorHandler();
     });
     hls.loadSource(url);
@@ -367,7 +369,12 @@ function loadVideo(url, extHint = '') {
   } else if ((/\.mpd($|\?)/i.test(url) || extHint === 'mpd') && window.dashjs) {
     // DASH (sumber hevc MovieBox): dash.js + MSE browser.
     dash = dashjs.MediaPlayer().create();
-    dash.on(dashjs.MediaPlayer.events.ERROR, () => {
+    dash.updateSettings({ streaming: {
+      buffer: { bufferTimeAtTopQuality: 30, bufferTimeAtTopQualityLongForm: 60 },
+      retryAttempts: { MPD: 3, MediaSegment: 3, InitializationSegment: 3 },
+    } });
+    dash.on(dashjs.MediaPlayer.events.ERROR, (e) => {
+      lastEngineError = `dash:${e && e.error}:${(e && e.event && e.event.message) || ''}`.slice(0, 200);
       if (playerErrorHandler) playerErrorHandler();
     });
     dash.initialize(player, url, true);
@@ -855,7 +862,7 @@ async function openDetail(item) {
           // menembak CDN berulang dan memperpanjang batas 429.
           $('now-playing').textContent =
             'Sumber ini gagal diputar. Pilih sumber lain sendiri ya.';
-          reportPlay(false, '', 'gagal diputar');
+          reportPlay(false, '', `gagal diputar media=${player.error ? player.error.code : '-'} ${lastEngineError}`);
           document.body.classList.remove('playing');
           player.playbackRate = 1;
           stopEngines();

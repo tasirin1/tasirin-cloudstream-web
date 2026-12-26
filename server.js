@@ -691,9 +691,16 @@ function createAppServer(options = {}) {
   const cdnCooldownUntil = new Map();
   // Poster juga lewat proksi server (token room via query karena <img>
   // tidak bisa mengirim header). Hanya gambar, maks 5 MB.
+  const posterCache = new Map();
   app.get('/api/poster', rateLimit('poster', 600), requireRoomToken,
     async (req, res) => {
       const url = String(req.query.u || '');
+      const cachedPoster = posterCache.get(url);
+      if (cachedPoster && Date.now() - cachedPoster.at < 86400000) {
+        res.set('content-type', cachedPoster.type);
+        res.set('cache-control', 'private, max-age=86400');
+        return res.send(cachedPoster.buf);
+      }
       if (!isHttpUrl(url) || url.length > 2000 ||
           isPrivateHost(hostOf(url))) {
         return res.status(400).json({ error: 'poster tidak valid' });
@@ -710,6 +717,10 @@ function createAppServer(options = {}) {
         const buf = Buffer.from(await upstream.arrayBuffer());
         if (buf.length > 5 * 1024 * 1024) {
           return res.status(502).json({ error: 'poster terlalu besar' });
+        }
+        posterCache.set(url, { type, buf, at: Date.now() });
+        while (posterCache.size > 300) {
+          posterCache.delete(posterCache.keys().next().value);
         }
         res.set('content-type', type);
         res.set('cache-control', 'private, max-age=86400');
@@ -914,6 +925,9 @@ function createAppServer(options = {}) {
       cdnCooldownUntil.set(hostOf(entry.url), Date.now() + 10 * 60 * 1000);
     }
     if (!upstream.ok && upstream.status !== 206) {
+      logEvent('stream-error', { host: hostOf(entry.url),
+        status: upstream.status,
+        ext: String(entry.url).split('?')[0].split('.').pop() });
       res.status(502).type('text/plain')
         .send(`CDN menolak video (HTTP ${upstream.status}), coba sumber lain.`);
       return;

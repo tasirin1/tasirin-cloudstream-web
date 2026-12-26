@@ -373,3 +373,12 @@ test('player buatan sendiri: kontrol overlay, bukan bawaan browser', () => {
   assert.match(app, /function togglePlay/);
   assert.match(app, /danmakuOn/);
 });
+
+test('poster di-cache server dan error stream tercatat', () => {
+  const fs = require('fs');
+  const server = fs.readFileSync('server.js', 'utf8');
+  assert.match(server, /posterCache/);
+  assert.match(server, /stream-error/);
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /lastEngineError/);
+});
