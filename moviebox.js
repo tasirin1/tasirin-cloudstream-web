@@ -17,6 +17,13 @@ const { Agent, fetch: undiciFetch } = require('undici');
 
 // --- Keamanan fetch upstream: hanya https host publik port standar,
 // DNS dipaku saat koneksi (anti rebinding), body dibatasi.
+function is6to4Private(host) {
+  // 2002:XXXX:YYYY:: membungkus IPv4 XXXX:YYYY; publik tetap boleh.
+  const m = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/.exec(host);
+  if (!m) return true;
+  const a = parseInt(m[1], 16); const b = parseInt(m[2], 16);
+  return isPrivateHost(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
+}
 function isPrivateHost(hostname) {
   const host = String(hostname || '').toLowerCase()
     .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
@@ -26,7 +33,7 @@ function isPrivateHost(hostname) {
     /^f[cd][0-9a-f]{2}:/.test(host) || /^ff[0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
     host.startsWith('2001:db8:') || /^2001:0{1,4}:/.test(host) ||
-    host.startsWith('2002:') ||
+    is6to4Private(host) ||
     /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
@@ -43,21 +50,29 @@ function withDeadline(ms, fn) {
   // Deadline luar (mis. sources 45 dtk) tetap menang, tidak diperpanjang.
   return deadlineStore.getStore() ? fn() : deadlineStore.run(Date.now() + ms, fn);
 }
-async function lookupWithTimeout(host, ms = 3000) {
+async function lookupWithTimeout(host, ms = 3000, signal = null) {
   const deadline = deadlineStore.getStore();
   const budget = deadline ? Math.min(ms, deadline - Date.now()) : ms;
   if (budget <= 0) throw new Error('deadline upstream habis');
-  let timer;
+  if (signal && signal.aborted) throw new Error('permintaan dibatalkan');
+  let timer; let onAbort;
   try {
     return await Promise.race([
       dns.promises.lookup(host, { all: true, verbatim: true }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('DNS upstream timeout')), budget);
+        if (signal) {
+          onAbort = () => reject(new Error('permintaan dibatalkan'));
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
       }),
     ]);
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
 }
-async function assertPublicHttps(value) {
+async function assertPublicHttps(value, signal = null) {
   const target = new URL(value);
   if (target.protocol !== 'https:' || target.username || target.password ||
       (target.port && target.port !== '443') ||
@@ -66,7 +81,7 @@ async function assertPublicHttps(value) {
   }
   const host = target.hostname.replace(/^\[|\]$/g, '');
   if (!/^[\d.]+$/.test(host) && !host.includes(':')) {
-    const records = await lookupWithTimeout(host);
+    const records = await lookupWithTimeout(host, 3000, signal);
     if (!records.length || records.some((r) => isPrivateHost(r.address))) {
       throw new Error('host upstream tidak diizinkan');
     }
@@ -98,7 +113,7 @@ async function fetchGuarded(url, options = {}) {
   let method = String(options.method || 'GET').toUpperCase();
   let body = options.body;
   for (let hop = 0; hop < 4; hop++) {
-    await assertPublicHttps(current);
+    await assertPublicHttps(current, options.signal);
     const deadline = deadlineStore.getStore();
     const signals = [options.signal].filter(Boolean);
     if (deadline) {
@@ -114,14 +129,21 @@ async function fetchGuarded(url, options = {}) {
     if (![301, 302, 303, 307, 308].includes(res.status) ||
         !res.headers.get('location')) return res;
     const next = new URL(res.headers.get('location'), current).href;
-    await assertPublicHttps(next);
+    await assertPublicHttps(next, options.signal);
     if (res.body) res.body.cancel().catch(() => {});
-    if (new URL(next).hostname !== new URL(current).hostname) {
-      // Lintas host: kredensial, tanda tangan, dan info perangkat
-      // tidak ikut menyeberang ke host pihak ketiga.
+    const crossHost = new URL(next).hostname !== new URL(current).hostname;
+    if (crossHost) {
+      // Lintas host: kredensial, tanda tangan, info perangkat, mode,
+      // dan body tidak ikut menyeberang ke host pihak ketiga,
+      // termasuk redirect 307/308 yang biasanya mempertahankan body.
       headers = Object.fromEntries(Object.entries(headers).filter(([name]) =>
-        !/^(authorization|proxy-authorization|cookie|x-user|x-tr-signature|x-client-token|x-client-info|x-client-build)$/i
+        !/^(authorization|proxy-authorization|cookie|x-user|x-tr-signature|x-client-token|x-client-info|x-client-build|x-client-status|x-play-mode|x-family-mode|x-content-mode|referer|origin|sec-.*)$/i
           .test(name)));
+      if (method !== 'GET' && method !== 'HEAD') {
+        method = 'GET'; body = undefined;
+        headers = Object.fromEntries(Object.entries(headers).filter(([name]) =>
+          !/^(content-type|content-length)$/i.test(name)));
+      }
     }
     if (res.status === 303 ||
         ((res.status === 301 || res.status === 302) && method === 'POST')) {
@@ -159,10 +181,11 @@ async function readJsonCapped(response, fallback = null) {
 // header arbitrer dari upstream (termasuk Proxy-Authorization dan
 // x-forwarded-*) dibuang; header tanda tangan dibatasi pola x-sign*.
 const STREAM_HEADER_ALLOW = /^(referer|cookie|origin|user-agent|accept|accept-language|range)$/i;
-const STREAM_HEADER_SIGN = /^x-(sign|signature)(-[a-z0-9]+)?$/i;
+const STREAM_HEADER_SIGN = /^x-(sign|signature)[a-z0-9-]{0,40}$/i;
 function sanitizeStreamHeaders(headers) {
   const out = {};
-  for (const [name, value] of Object.entries(headers || {}).slice(0, 12)) {
+  for (const [name, value] of Object.entries(headers || {})) {
+    if (Object.keys(out).length >= 12) break;
     if (!STREAM_HEADER_ALLOW.test(name) && !STREAM_HEADER_SIGN.test(name)) continue;
     out[name] = String(value).replace(/[\r\n]/g, '').slice(0, 2000);
   }
@@ -242,7 +265,8 @@ const SECTIONS = [
   ['genre:Sport', 'Olahraga'],
 ];
 
-let bearer = '';
+const bearers = { normal: '', adult: '' };
+const bearerAt = { normal: 0, adult: 0 };
 const tokenPromises = { normal: null, adult: null };
 const tokenFailUntil = { normal: 0, adult: 0 };
 const MOBILE_HOSTS = new Set(HOSTS.map((h) => new URL(h).hostname));
@@ -297,47 +321,75 @@ function xTrSignature(method, accept, contentType, url, body, ts) {
 
 // ------------------------------------------------------------------ request
 
-function absorbToken(xUser, hostname) {
-  // Token global hanya diterima dari host mobile MovieBox yang dikenal,
-  // bukan dari host asing hasil redirect/respons titipan.
-  if (!MOBILE_HOSTS.has(String(hostname || '').toLowerCase())) return;
-  try {
-    const token = JSON.parse(xUser).token;
-    if (typeof token === 'string' && token && token.length <= 4096) bearer = token;
-  } catch { /* abaikan */ }
-}
-
-function bearerExpired() {
-  // Token rusak/tanpa exp dianggap kedaluwarsa, bukan dipakai selamanya.
-  try {
-    const payload = JSON.parse(Buffer.from(bearer.split('.')[1], 'base64url').toString('utf8'));
-    return !(Number.isFinite(payload.exp) && payload.exp * 1000 >= Date.now() + 60000);
-  } catch { return true; }
-}
-
-async function currentToken(adult = false) {
-  if (bearer && bearerExpired()) bearer = '';
-  if (bearer) return bearer;
+function setBearer(token, adult) {
+  const value = typeof token === 'number' && Number.isFinite(token)
+    ? String(token) : token;
+  if (typeof value !== 'string' || !value || value.length > 4096) return;
   const mode = adult ? 'adult' : 'normal';
+  bearers[mode] = value; bearerAt[mode] = Date.now();
+}
+function absorbToken(xUser, hostname, adult = false) {
+  // Token hanya diterima dari host FINAL respons yang dikenal,
+  // bukan host asal yang mungkin redirect ke host asing.
+  if (!MOBILE_HOSTS.has(String(hostname || '').toLowerCase())) return;
+  try { setBearer(JSON.parse(xUser).token, adult); } catch { /* abaikan */ }
+}
+function finalHostname(response, fallback) {
+  try { return new URL(response.url).hostname.toLowerCase(); }
+  catch { return String(fallback || '').toLowerCase(); }
+}
+
+function bearerExpired(mode) {
+  const token = bearers[mode];
+  if (!token) return true;
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    if (Number.isFinite(payload.exp)) {
+      return payload.exp * 1000 < Date.now() + 60000;
+    }
+  } catch { /* token opaque di bawah */ }
+  // Token opaque/tanpa exp: cache TTL 10 menit, jangan bootstrap
+  // ulang di tiap request.
+  return Date.now() - bearerAt[mode] > 10 * 60 * 1000;
+}
+
+async function currentToken(adult = false, signal = null) {
+  const mode = adult ? 'adult' : 'normal';
+  if (bearers[mode] && bearerExpired(mode)) bearers[mode] = '';
+  if (bearers[mode]) return bearers[mode];
   if (Date.now() < tokenFailUntil[mode]) return null;
   if (!tokenPromises[mode]) {
-    // Visitor login menerbitkan token yang diminta endpoint putar;
-    // tab-operating saja tidak lagi cukup (selaras provider Android).
-    // Bootstrap mengikuti mode pemanggil supaya penolakan region saat
-    // mode dewasa tidak meracuni katalog normal (dan sebaliknya).
-    tokenPromises[mode] = request('/wefeed-mobile-bff/user-api/visitor-login',
-      { method: 'POST', body: {}, bootstrap: true, adult })
-      .catch(() => null)
-      .then(() => bearer ? null
-        : request('/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=',
-            { bootstrap: true, adult }).catch(() => null))
-      .finally(() => {
-        tokenPromises[mode] = null;
-        if (!bearer) tokenFailUntil[mode] = Date.now() + 10 * 60 * 1000;
-      });
+    // Bootstrap berjalan dengan deadline-nya sendiri (12 dtk), tidak
+    // mewarisi deadline pemanggil pertama yang mungkin hampir habis.
+    tokenPromises[mode] = deadlineStore.run(Date.now() + 12000, async () => {
+      await request('/wefeed-mobile-bff/user-api/visitor-login',
+        { method: 'POST', body: {}, bootstrap: true, adult }).catch(() => null);
+      if (!bearers[mode]) {
+        await request('/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=',
+          { bootstrap: true, adult }).catch(() => null);
+      }
+      return Boolean(bearers[mode]);
+    }).catch(() => false).finally(() => {
+      tokenPromises[mode] = null;
+      // Cooldown pendek saja: kegagalan sesaat tidak mematikan
+      // satu mode 10 menit untuk semua request.
+      if (!bearers[mode]) tokenFailUntil[mode] = Date.now() + 60000;
+    });
   }
-  await tokenPromises[mode];
-  return bearer || null;
+  const waiting = tokenPromises[mode];
+  if (signal) {
+    // Penunggu yang dibatalkan (raceAbort) berhenti menunggu;
+    // bootstrap bersama tetap berbatas deadline-nya sendiri.
+    await Promise.race([
+      waiting,
+      new Promise((_, reject) => {
+        if (signal.aborted) reject(new Error('permintaan dibatalkan'));
+        else signal.addEventListener('abort',
+          () => reject(new Error('permintaan dibatalkan')), { once: true });
+      }),
+    ]);
+  } else await waiting;
+  return bearers[mode] || null;
 }
 
 async function request(pathWithQuery, { method = 'GET', body = null, bootstrap = false, adult = false, signal = null } = {}) {
@@ -352,6 +404,7 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
   if (Date.now() < (adult ? regionBlockedAdultUntil : regionBlockedUntil)) {
     throw new Error('MovieBox: Service not available in current region');
   }
+  let retryableAttempts = 0;
   for (const host of HOSTS) {
     if (signal && signal.aborted) throw new Error('permintaan dibatalkan');
     if (deadlineExpired()) throw new Error('deadline upstream habis');
@@ -372,9 +425,10 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
       'X-Content-Mode': adult ? '0' : '1',
       'x-client-build': '1790144723381916466.632cf3fe507b339bc757f117f85b4c4a',
     };
+    let usedToken = '';
     if (!bootstrap) {
-      const token = await currentToken(adult);
-      if (token) headers.Authorization = `Bearer ${token}`;
+      usedToken = await currentToken(adult, signal) || '';
+      if (usedToken) headers.Authorization = `Bearer ${usedToken}`;
     }
 
     let response;
@@ -395,14 +449,18 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
       continue;
     }
 
+    const finalHost = finalHostname(response, new URL(host).hostname);
     const xUser = response.headers.get('x-user');
-    if (xUser) absorbToken(xUser, new URL(host).hostname);
+    if (xUser) absorbToken(xUser, finalHost, adult);
+    if (response.status === 401 && usedToken &&
+        bearers[adult ? 'adult' : 'normal'] === usedToken) {
+      bearers[adult ? 'adult' : 'normal'] = '';
+    }
 
     if (response.status === 200) {
       const root = await readJsonCapped(response, {});
       const dataToken = root && root.data && root.data.token;
-      if (typeof dataToken === 'string' && dataToken &&
-          dataToken.length <= 4096) bearer = dataToken;
+      if (MOBILE_HOSTS.has(finalHost)) setBearer(dataToken, adult);
       return root;
     }
     const text = await readTextCapped(response, 65536).catch(() => '');
@@ -417,6 +475,9 @@ async function request(pathWithQuery, { method = 'GET', body = null, bootstrap =
       break;
     }
     if (![403, 407, 429, 500, 502, 503, 504].includes(response.status)) break;
+    // Error yang sama dari host berurutan: cukup 4 host, jangan
+    // memalu semua 9 host saat upstream sedang sakit.
+    if (++retryableAttempts >= 4) break;
   }
   throw new Error(`MovieBox: ${lastError}`);
 }
@@ -548,29 +609,37 @@ let h5Bearer = '';
 const H5_HOSTS = new Set(['movie-box.co', 'moviebox01.com']);
 async function h5Request(path, { method = 'GET', body = null, refererPath = '' } = {}) {
   const safeReferer = String(refererPath).replace(/[\r\n\s"<>\\]/g, '');
-  const headers = {
-    'Content-Type': 'application/json', Accept: 'application/json',
-    Origin: 'https://moviebox01.com', Referer: `https://moviebox01.com/${safeReferer}`,
-    'X-Request-Lang': 'id', 'X-Client-Info': JSON.stringify({ timezone: 'Asia/Jakarta' }),
-    'X-No-High-Risk-Restrict': '0',
-    ...(h5Bearer ? { Authorization: `Bearer ${h5Bearer}` } : { 'X-Client-Token': clientToken() }),
-  };
-  const response = await fetchGuarded('https://movie-box.co' + path, {
-    method, headers, body: body == null ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(10000),
-  });
-  const xUser = response.headers.get('x-user');
-  let finalHost = '';
-  try { finalHost = new URL(response.url).hostname.toLowerCase(); } catch {}
-  if (xUser && (H5_HOSTS.has(finalHost) || finalHost.endsWith('.aoneroom.com'))) {
-    try {
-      const token = JSON.parse(xUser).token;
-      if (typeof token === 'string' && token && token.length <= 4096) h5Bearer = token;
-    } catch {}
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const usedBearer = h5Bearer;
+    const headers = {
+      'Content-Type': 'application/json', Accept: 'application/json',
+      Origin: 'https://moviebox01.com', Referer: `https://moviebox01.com/${safeReferer}`,
+      'X-Request-Lang': 'id', 'X-Client-Info': JSON.stringify({ timezone: 'Asia/Jakarta' }),
+      'X-No-High-Risk-Restrict': '0',
+      ...(usedBearer ? { Authorization: `Bearer ${usedBearer}` } : { 'X-Client-Token': clientToken() }),
+    };
+    const response = await fetchGuarded('https://movie-box.co' + path, {
+      method, headers, body: body == null ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    const xUser = response.headers.get('x-user');
+    const finalHost = finalHostname(response, 'movie-box.co');
+    if (xUser && (H5_HOSTS.has(finalHost) || finalHost.endsWith('.aoneroom.com'))) {
+      try {
+        const token = JSON.parse(xUser).token;
+        if (typeof token === 'string' && token && token.length <= 4096) h5Bearer = token;
+      } catch {}
+    }
+    const root = await readJsonCapped(response);
+    if (root && root.code === 0) return root.data;
+    const unauthorized = response.status === 401 || (root && root.code === 401);
+    if (unauthorized && usedBearer && h5Bearer === usedBearer) {
+      h5Bearer = '';
+      if (attempt === 0) continue; // coba lagi dengan client-token
+    }
+    throw new Error(`MovieBox H5: ${root ? root.code : response.status}`);
   }
-  const root = await readJsonCapped(response);
-  if (root && root.code === 0) return root.data;
-  throw new Error(`MovieBox H5: ${root ? root.code : response.status}`);
+  throw new Error('MovieBox H5: 401');
 }
 async function h5Home(sectionKey, page = 1) {
   const key = String(sectionKey || SECTIONS[0][0]);
@@ -617,6 +686,7 @@ async function mobileHome(sectionKey, page = 1) {
   }
 
   const list = toItems(raw, { strictWestern, allowIndia: value === 'India' && kind === 'country' });
+  if (kind === 'country') return list;
   if (!list.length && page === 1) {
     const fallback = subjectsOf(await dataOf(
       '/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4809349160627587984&page=1&perPage=30'));
@@ -778,7 +848,7 @@ async function mobileDetailFull(detailPath) {
       const queue = [...dubs];
       const workers = Array.from(
         { length: Math.min(3, queue.length) }, async () => {
-          while (queue.length && !deadlineExpired()) {
+          while (queue.length && !episodes.length && !deadlineExpired()) {
             await addSeasonInfo(queue.shift().id);
           }
         });
@@ -878,14 +948,14 @@ let playerDomainAt = 0;
 // dikirim dan host tidak di-fetch.
 const PLAYER_SUFFIXES = ['inmoviebox.com', 'aoneroom.com',
   'hakunaymatata.com', 'boxmovie.app', 'movieboxhd.net',
-  'netfilm.world', 'movie-box.co'];
+  'netfilm.world', 'movie-box.co', 'moviebox01.com'];
 function isAllowedPlayerHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/\.+$/, '');
   if (PLAYER_SUFFIXES.some((sfx) => host === sfx || host.endsWith(`.${sfx}`))) {
     return true;
   }
-  return /(^|\.)moviebox\.[a-z]{2,}$/.test(host) ||
-    /(^|\.)movie-box\.[a-z]{2,}$/.test(host);
+  return /(^|\.)moviebox\.(com|co|ph|net|co\.id|com\.id)$/.test(host) ||
+    /(^|\.)movie-box\.(com|co|ph|net|co\.id|com\.id)$/.test(host);
 }
 function captureGuest(headers, hostname) {
   if (!isAllowedPlayerHost(hostname)) return;
@@ -908,7 +978,8 @@ async function resolvePlayerDomain() {
       },
       signal: AbortSignal.timeout(8000),
     });
-    captureGuest(r.headers, new URL(WEB_MAIN).hostname);
+    captureGuest(r.headers, finalHostname(r, new URL(WEB_MAIN).hostname));
+    if (r.status === 401) { guestToken = ''; playerDomain = ''; playerDomainAt = 0; }
     const root = await readJsonCapped(r);
     let domain = '';
     try {
@@ -939,7 +1010,11 @@ async function webPlayJson(host, endpoint, sid, slug, se, ep) {
     },
     signal: AbortSignal.timeout(10000),
   });
-  captureGuest(r.headers, parsed.hostname);
+  captureGuest(r.headers, finalHostname(r, parsed.hostname));
+  if (r.status === 401) guestToken = '';
+  if (r.status !== 200 && playerDomain === host) {
+    playerDomain = ''; playerDomainAt = 0;
+  }
   return readJsonCapped(r);
 }
 
@@ -1004,8 +1079,14 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0) {
           const headers = {
             Referer: `${host}/spa/videoPlayPage/movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&detailSe=${encodeURIComponent(se)}&detailEp=${encodeURIComponent(ep)}&lang=en`,
             ...(signCookie ? { Cookie: String(signCookie) } : {}),
-            ...(signKey && stream.signCookie ? { [String(signKey)]: String(stream.signCookie) } : {}),
           };
+          const signName = String(signKey || '');
+          if (signName && stream.signCookie &&
+              STREAM_HEADER_SIGN.test(signName) &&
+              !Object.keys(headers).some((k) =>
+                k.toLowerCase() === signName.toLowerCase())) {
+            headers[signName] = String(stream.signCookie);
+          }
           for (const quality of qualities.length ? qualities : [0]) {
             if (add(stream.url, quality, dub.label, stream.codecName, headers, 'MovieBoxWeb')) found++;
           }

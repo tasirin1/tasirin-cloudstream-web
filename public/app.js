@@ -43,6 +43,45 @@ function apiFetch(url, options = {}) {
 // blob URL: token tidak pernah masuk URL/DOM/riwayat. Cache blob per
 // URL poster (LRU 160) + lazy-load supaya grid tetap ringan.
 const posterCache = new Map();
+const POSTER_CACHE_MAX = 160;
+const POSTER_PENDING_MAX = 12;
+let posterActive = 0;
+const posterQueue = [];
+function posterFetchQueued(url) {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      posterActive++;
+      const fetchPoster = () => apiFetch(`/api/poster?u=${encodeURIComponent(url)}`)
+        .then((r) => { if (!r.ok) throw new Error(`poster ${r.status}`); return r.blob(); });
+      fetchPoster().catch(() => fetchPoster())
+        .then(resolve, reject)
+        .finally(() => {
+          posterActive--;
+          const next = posterQueue.shift();
+          if (next) next();
+        });
+    };
+    if (posterActive < POSTER_PENDING_MAX) run();
+    else posterQueue.push(run);
+  });
+}
+function prunePosterCache() {
+  if (posterCache.size <= POSTER_CACHE_MAX) return;
+  // Scan gambar tampil sekali saja per prune, bukan per eviksi.
+  const shown = new Set();
+  for (const img of document.images) if (img.src) shown.add(img.src);
+  // Utamakan membuang yang tidak tampil; cap tetap keras walau semua
+  // tampil/pending (yang tertua dibuang, blob-nya dicabut).
+  for (const pass of [0, 1]) {
+    for (const [oldUrl, old] of [...posterCache]) {
+      if (posterCache.size <= POSTER_CACHE_MAX) return;
+      if (pass === 0 && (!old.blobUrl || shown.has(old.blobUrl))) continue;
+      posterCache.delete(oldUrl);
+      old.cancelled = true;
+      if (old.blobUrl) URL.revokeObjectURL(old.blobUrl);
+    }
+  }
+}
 function posterBlob(url) {
   const hit = posterCache.get(url);
   if (hit) {
@@ -50,27 +89,20 @@ function posterBlob(url) {
     posterCache.set(url, hit);
     return hit.promise;
   }
-  const entry = { blobUrl: '', promise: null };
-  const fetchPoster = () => apiFetch(`/api/poster?u=${encodeURIComponent(url)}`)
-    .then((r) => { if (!r.ok) throw new Error(`poster ${r.status}`); return r.blob(); });
-  entry.promise = fetchPoster().catch(() => fetchPoster())
-    .then((blob) => { entry.blobUrl = URL.createObjectURL(blob); return entry.blobUrl; })
+  const entry = { blobUrl: '', promise: null, cancelled: false };
+  entry.promise = posterFetchQueued(url)
+    .then((blob) => {
+      entry.blobUrl = URL.createObjectURL(blob);
+      if (entry.cancelled || posterCache.get(url) !== entry) {
+        URL.revokeObjectURL(entry.blobUrl);
+        entry.blobUrl = '';
+        return '';
+      }
+      return entry.blobUrl;
+    })
     .catch(() => { if (posterCache.get(url) === entry) posterCache.delete(url); return ''; });
   posterCache.set(url, entry);
-  while (posterCache.size > 160) {
-    const shown = new Set([...document.images].map((img) => img.src));
-    let evicted = false;
-    for (const [oldUrl, old] of posterCache) {
-      // Pending belum punya blobUrl dan yang sedang tampil tidak
-      // boleh dicabut; lewati keduanya (cache boleh lewat cap sesaat).
-      if (!old.blobUrl || shown.has(old.blobUrl)) continue;
-      posterCache.delete(oldUrl);
-      URL.revokeObjectURL(old.blobUrl);
-      evicted = true;
-      break;
-    }
-    if (!evicted) break;
-  }
+  prunePosterCache();
   return entry.promise;
 }
 const posterObserver = 'IntersectionObserver' in window
@@ -131,16 +163,22 @@ let hostId = '';
 let clockOffsetMs = 0;
 let bestRttMs = Infinity;
 function serverNow() { return Date.now() + clockOffsetMs; }
-function targetPosition(state) {
+function anchorAgeSec(state) {
+  if (!state || !state.serverTime) return 0;
+  return Math.max(0, (serverNow() - Number(state.serverTime)) / 1000 || 0);
+}
+const isStaleAnchor = (state) =>
+  Boolean(state && state.playing && anchorAgeSec(state) > 15);
+function targetPosition(state, capDuration = 0) {
   if (!state || typeof state !== 'object') return 0;
   const base = Math.max(0, Number(state.position) || 0);
   if (!state.playing || !state.serverTime) return base;
   // Anchor host tiap 5 detik: ekstrapolasi lebih dari 15 detik berarti
   // anchor basi (host suspend/putus), jangan kejar sampai akhir film.
-  const elapsed = Math.min(15,
-    Math.max(0, (serverNow() - Number(state.serverTime)) / 1000 || 0));
-  const duration = Number(state.duration) ||
-    (currentUrl && Number.isFinite(player.duration) ? player.duration : 0);
+  // Durasi player hanya dipakai pemanggil yang yakin filmnya sama,
+  // bukan durasi film lama yang masih termuat.
+  const elapsed = Math.min(15, anchorAgeSec(state));
+  const duration = Number(state.duration) || capDuration || 0;
   const target = base + elapsed;
   return duration > 0 ? Math.min(target, duration) : target;
 }
@@ -148,9 +186,16 @@ function targetPosition(state) {
 // di bawah 0,3 detik kecepatan normal.
 function correctDrift(state, allowSeek = true) {
   if (!state || player.readyState < 1) return;
-  const drift = targetPosition(state) - (player.currentTime || 0);
+  if (!amHost && isStaleAnchor(state)) {
+    // Anchor basi: berhenti rapi, jangan seek mundur berulang.
+    player.playbackRate = 1;
+    if (!player.paused) player.pause();
+    return;
+  }
+  const cap = Number.isFinite(player.duration) ? player.duration : 0;
+  const drift = targetPosition(state, cap) - (player.currentTime || 0);
   if (allowSeek && Math.abs(drift) > 2) {
-    player.currentTime = targetPosition(state);
+    player.currentTime = targetPosition(state, cap);
     player.playbackRate = 1;
   } else if (state.playing && Math.abs(drift) > 0.3) {
     player.playbackRate = drift > 0 ? 1.05 : 0.95;
@@ -200,6 +245,7 @@ let reconnects = 0;
 let joinedOnce = false;
 let roomToken = '';
 let resumeKey = '';
+let currentAdult = false;
 let resumeArmedKey = '';
 let episodeContext = null;
 let autoNextTimer = null;
@@ -208,11 +254,18 @@ function cancelAutoNext(clearContext = false) {
   autoNextTimer = null;
   if (clearContext) episodeContext = null;
 }
+const ADULT_HISTORY_RE =
+  /hentai|porn|erotic|ecchi|uncensored|vivamax|ullu|midnight|\bjav\b|adult/i;
+function cleanHistoryList(list) {
+  return (Array.isArray(list) ? list : []).filter((x) => x &&
+    x.detailPath && x.title && !x.adult &&
+    !ADULT_HISTORY_RE.test(`${x.title} ${x.genre || ''}`));
+}
 function saveHistory(item) {
   if (adultMode || (item && item.adult)) return; // riwayat 18+ tidak disimpan
   try {
-    const list = JSON.parse(localStore.get('history') || '[]')
-      .filter((x) => x && !(x.detailPath === item.detailPath &&
+    const list = cleanHistoryList(JSON.parse(localStore.get('history') || '[]'))
+      .filter((x) => !(x.detailPath === item.detailPath &&
         (x.provider || 'moviebox') === (item.provider || 'moviebox')));
     list.unshift(item);
     localStore.set('history', JSON.stringify(list.slice(0, 12)));
@@ -224,7 +277,11 @@ function renderHistory() {
   if (!grid) return;
   let list = [];
   try { list = JSON.parse(localStore.get('history') || '[]'); } catch { list = []; }
-  list = Array.isArray(list) ? list.filter((x) => x && x.detailPath && x.title) : [];
+  const rawCount = Array.isArray(list) ? list.length : 0;
+  list = cleanHistoryList(list);
+  if (list.length !== rawCount) {
+    localStore.set('history', JSON.stringify(list));
+  }
   $('history-empty').classList.toggle('hidden', Boolean(list.length));
   clearObserved(grid);
   for (const item of list) grid.appendChild(movieCard(item));
@@ -253,7 +310,7 @@ let resumeSavedAt = 0;
 player.addEventListener('timeupdate', () => {
   // Hanya tulis resume untuk sumber yang metadata-nya sudah siap;
   // video lama yang masih jalan tidak menimpa kunci film baru.
-  if (!resumeKey || resumeKey !== resumeArmedKey || adultMode ||
+  if (!resumeKey || resumeKey !== resumeArmedKey || currentAdult ||
       player.readyState < 1 || Date.now() - resumeSavedAt < 5000) return;
   resumeSavedAt = Date.now();
   const pos = player.currentTime || 0;
@@ -432,6 +489,11 @@ function sendSync(action, extra = {}) {
 
 
 let playerErrorHandler = null;
+let videoLoadSeq = 0;
+let videoMetadataSeq = 0;
+player.addEventListener('loadedmetadata', () => {
+  videoMetadataSeq = videoLoadSeq;
+});
 let lastEngineError = '';
 function stopEngines() {
   if (hls) { hls.destroy(); hls = null; }
@@ -455,6 +517,7 @@ function loadVideo(url, extHint = '', autoplay = true) {
   $('player-box').classList.remove('hidden');
   if (url === currentUrl) return false;
   currentUrl = url;
+  videoLoadSeq++;
   stopEngines();
   const ext = String(extHint || '').toLowerCase().replace(/^\./, '');
   if ((/\.m3u8($|\?)/i.test(url) || ext === 'm3u8' || ext === 'hls') &&
@@ -489,14 +552,49 @@ let captionBlobUrl = '';
 let captionSeq = 0;
 let appliedCaptionUrl = '__none__';
 const captionFailures = new Map(); // url -> {count, until}
+function clearCaptionTracks() {
+  for (const track of [...player.querySelectorAll('track')]) track.remove();
+  if (captionBlobUrl) { URL.revokeObjectURL(captionBlobUrl); captionBlobUrl = ''; }
+}
+async function readTextCapped(response, cap) {
+  const declared = Number(response.headers.get('content-length')) || 0;
+  if (declared > cap) {
+    if (response.body) response.body.cancel().catch(() => {});
+    throw new Error('subtitle terlalu besar');
+  }
+  if (!response.body || !response.body.getReader) {
+    const text = await response.text();
+    if (text.length > cap) throw new Error('subtitle terlalu besar');
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > cap) {
+      reader.cancel().catch(() => {});
+      throw new Error('subtitle terlalu besar');
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const chunk of chunks) { buf.set(chunk, off); off += chunk.length; }
+  return new TextDecoder().decode(buf);
+}
 async function applyCaption(caption) {
   const url = (caption && caption.url) || '';
   if (url === appliedCaptionUrl) return;
+  // Naikkan seq + hapus track lama DULU, juga saat backoff, supaya
+  // subtitle film lama tidak tampil dan request lama tidak menang.
+  const seq = ++captionSeq;
+  clearCaptionTracks();
+  appliedCaptionUrl = '__none__';
   const failed = captionFailures.get(url);
   if (url && failed && Date.now() < failed.until) return; // backoff
-  const seq = ++captionSeq;
-  for (const track of [...player.querySelectorAll('track')]) track.remove();
-  if (captionBlobUrl) { URL.revokeObjectURL(captionBlobUrl); captionBlobUrl = ''; }
   if (!caption || !caption.url) { appliedCaptionUrl = ''; return; }
   try {
     // Lewat proksi server: CDN subtitle belum tentu mengizinkan CORS.
@@ -509,9 +607,8 @@ async function applyCaption(caption) {
     const response = await fetch(registered.url);
     if (seq !== captionSeq) return;
     if (!response.ok) throw new Error(`subtitle ${response.status}`);
-    let text = await response.text();
+    let text = await readTextCapped(response, 2 * 1024 * 1024);
     if (seq !== captionSeq) return;
-    if (text.length > 2 * 1024 * 1024) throw new Error('subtitle terlalu besar');
     if (!/^WEBVTT/.test(text.trim())) {
       // SRT -> WebVTT
       text = 'WEBVTT\n\n' + text.replace(/\r+/g, '')
@@ -537,6 +634,9 @@ async function applyCaption(caption) {
       const count = ((captionFailures.get(url) || {}).count || 0) + 1;
       captionFailures.set(url, { count,
         until: Date.now() + Math.min(300000, 30000 * 2 ** (count - 1)) });
+      while (captionFailures.size > 50) {
+        captionFailures.delete(captionFailures.keys().next().value);
+      }
     }
   }
 }
@@ -570,6 +670,7 @@ async function applyState(state, action = '') {
     player.load();
     currentUrl = '';
     currentTitle = '';
+    currentAdult = false;
     currentStateKey = '';
     failedStateKey = '';
     resumeKey = '';
@@ -598,13 +699,16 @@ async function applyState(state, action = '') {
     }
     holdRemote(600);
     correctDrift(state);
-    if (state.playing && player.paused) {
+    if (isStaleAnchor(state)) {
+      if (!player.paused) player.pause();
+    } else if (state.playing && player.paused) {
       player.play().then(() => $('sync-play').classList.add('hidden'))
         .catch(() => $('sync-play').classList.remove('hidden'));
     } else if (!state.playing && !player.paused) player.pause();
     return;
   }
   amHost = false;
+  currentAdult = Boolean(state.meta && state.meta.adult);
   resumeKey = ''; resumeArmedKey = ''; // film host bukan resume penonton
   if (attemptCleanup) attemptCleanup();
   holdRemote(15000);
@@ -639,7 +743,7 @@ async function applyState(state, action = '') {
     }
     player.playbackRate = 1;
     document.body.classList.add('playing');
-    if (state.playing) {
+    if (state.playing && !isStaleAnchor(state)) {
       player.play().then(() => $('sync-play').classList.add('hidden'))
         .catch(() => $('sync-play').classList.remove('hidden'));
     } else player.pause();
@@ -655,15 +759,18 @@ async function applyState(state, action = '') {
 // lokal tidak disiarkan (server juga menolak anchor non-host).
 let seekSyncTimer = null;
 let lastSeekSyncAt = 0;
-function sendSeekSync() {
+function sendSeekSync(originUrl = currentUrl, originKey = currentStateKey) {
   const wait = 500 - (Date.now() - lastSeekSyncAt);
   if (wait > 0) {
     clearTimeout(seekSyncTimer);
-    seekSyncTimer = setTimeout(sendSeekSync, wait);
+    seekSyncTimer = setTimeout(
+      () => sendSeekSync(originUrl, originKey), wait);
     return;
   }
   lastSeekSyncAt = Date.now();
-  if (currentUrl && amHost) sendSync('seek');
+  // Trailing seek hanya untuk film asal seek itu, bukan film baru.
+  if (currentUrl && amHost && currentUrl === originUrl &&
+      currentStateKey === originKey) sendSync('seek');
 }
 player.addEventListener('play', () => {
   if (!applyingRemote && amHost) cancelAutoNext();
@@ -835,7 +942,9 @@ async function loadBrowse(append, manual = false) {
   try {
     // Katalog 18+ diambil dari browser: IP server ditolak region
     // MovieBox buat konten dewasa, IP pengguna diterima.
-    const data = browseMode.adult && window.MovieBoxClient
+    const browseProviderId = browseMode.providerId || activeProviderId;
+    const data = browseMode.adult && browseProviderId === 'moviebox' &&
+        window.MovieBoxClient
       ? { items: browseMode.kind === 'section'
           ? await window.MovieBoxClient.adultCatalog(page)
           : await window.MovieBoxClient.adultSearch(browseMode.key, page) }
@@ -848,7 +957,11 @@ async function loadBrowse(append, manual = false) {
     if (data.error) throw new Error(data.error);
     if (!append) clearObserved($('movie-grid'));
     if (!(Array.isArray(data.items) && data.items.length) && !append) {
-      $('movie-grid').innerHTML = '<p class="muted">Nggak ada film di sini.</p>';
+      $('movie-grid').innerHTML = browseMode.adult &&
+          (browseMode.providerId || activeProviderId) !== 'moviebox'
+        ? '<p class="muted">Mode 18+ provider ini tidak menyediakan ' +
+          'katalog dewasa. Ganti sumber ke MovieBox di sidebar.</p>'
+        : '<p class="muted">Nggak ada film di sini.</p>';
     }
     browseMode.page = page;
     let added = 0;
@@ -857,7 +970,7 @@ async function loadBrowse(append, manual = false) {
         `${item.id || item.detailPath || item.title || ''}`;
       if (browseSeen.has(key)) continue;
       browseSeen.add(key);
-      $('movie-grid').appendChild(movieCard(item));
+      $('movie-grid').appendChild(movieCard(item, browseMode.adult));
       added++;
     }
     browseHasMore = Array.isArray(data.items) && data.items.length >= 10 &&
@@ -867,7 +980,12 @@ async function loadBrowse(append, manual = false) {
     if (seq !== browseSeq) return;
     if (append) browseHasMore = false; // auto berhenti, tombol buat coba lagi
     if (!append) clearObserved($('movie-grid'));
-    $('browse-error').textContent = `Film gagal dimuat: ${err.message}`;
+    $('browse-error').textContent = browseMode.adult &&
+        (browseMode.providerId || activeProviderId) !== 'moviebox'
+      ? `Mode 18+ provider ${browseMode.providerId || activeProviderId} ` +
+        `tidak menyediakan katalog dewasa (${err.message}). ` +
+        'Ganti sumber ke MovieBox di sidebar buat Mode 18+.'
+      : `Film gagal dimuat: ${err.message}`;
     $('load-more').classList.toggle('hidden', !append);
   } finally {
     if (seq === browseSeq) {
@@ -880,7 +998,7 @@ async function loadBrowse(append, manual = false) {
   }
 }
 
-function movieCard(item) {
+function movieCard(item, adult = false) {
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'movie-card';
@@ -897,17 +1015,26 @@ function movieCard(item) {
     item.rating ? `★ ${item.rating}` : ''].filter(Boolean).join(' · ');
   meta.append(title, sub);
   card.append(img, meta);
-  card.addEventListener('click', () => openDetail(item));
+  const marked = { ...item, adult: Boolean(item.adult || adult) };
+  card.addEventListener('click', () => openDetail(marked));
   return card;
 }
 
 async function openDetail(item) {
   const providerId = item.provider || activeProviderId;
+  const isAdult = Boolean(item.adult || adultMode);
   const seq = ++detailSeq;
   sourcesSeq++; // sumber/subtitle detail lama tidak menimpa yang baru
+  const oldClient = window.Providers && window.Providers.get(providerId);
+  if (oldClient && oldClient.cancelSources) oldClient.cancelSources();
+  const subtitleSel = $('subtitle-select');
+  subtitleSel.innerHTML = '<option value="">Mati</option>';
+  subtitleSel.value = '';
+  delete subtitleSel.dataset.prev;
   showView('detail');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   const body = $('detail-body');
+  clearObserved(body); // observer img detail lama dibersihkan dulu
   body.innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat detail...</p>';
   let detail;
   try {
@@ -918,9 +1045,11 @@ async function openDetail(item) {
     if (detail.error) throw new Error(detail.error);
   } catch (err) {
     if (seq !== detailSeq) return;
+    clearObserved(body);
     body.textContent = `Detail gagal dimuat: ${err.message}`;
     return;
   }
+  detail.adult = isAdult;
   clearObserved(body);
   const head = document.createElement('div');
   head.className = 'detail-head';
@@ -947,6 +1076,10 @@ async function openDetail(item) {
     cancelAutoNext();
     episodeContext = { detail, se, ep, loadSources };
     const seq = ++sourcesSeq;
+    const sel0 = $('subtitle-select');
+    sel0.innerHTML = '<option value="">Mati</option>';
+    sel0.value = '';
+    delete sel0.dataset.prev;
     sourceBox.innerHTML = '<p class="muted loading"><span class="spinner"></span>Mencari sumber putar...</p>';
     sourceBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
     try {
@@ -1047,9 +1180,10 @@ async function openDetail(item) {
           $('now-playing').textContent = 'Semua sumber gagal diputar di browser ini.';
           return;
         }
+        currentAdult = isAdult;
         resumeKey = `resume:${providerId}:${detail.detailPath}:${se}:${ep}`;
         resumeArmedKey = ''; // aktif lagi hanya sesudah metadata siap
-        const resumeAt = adultMode ? 0 : Number(localStore.get(resumeKey)) || 0;
+        const resumeAt = isAdult ? 0 : Number(localStore.get(resumeKey)) || 0;
         const url = source.url.startsWith('/') ? location.origin + source.url : source.url;
         holdRemote(1500);
         currentUrl = null;
@@ -1095,10 +1229,11 @@ async function openDetail(item) {
         const onReady = () => {
           if (seq !== applySeq) return;
           cleanup();
-          resumeArmedKey = adultMode ? '' : resumeKey;
+          resumeArmedKey = isAdult ? '' : resumeKey;
           // History hanya sesudah metadata terbukti bisa diputar,
-          // dan tidak untuk mode 18+.
-          if (!adultMode) saveHistory({ id: detail.id, title: detail.title,
+          // dan tidak untuk judul 18+ (ditandai dari kartu/detail,
+          // bukan toggle saat ini).
+          if (!isAdult) saveHistory({ id: detail.id, title: detail.title,
             poster: detail.poster, year: detail.year, type: detail.type,
             rating: detail.rating, detailPath: detail.detailPath,
             provider: providerId });
@@ -1118,14 +1253,18 @@ async function openDetail(item) {
               ext: source.ext || String(source.url || '').toLowerCase()
                 .split('?')[0].split('.').pop(),
               captionUrl: (selectedCaption() || {}).url || '',
-              captionLang: (selectedCaption() || {}).lang || '' },
+              captionLang: (selectedCaption() || {}).lang || '',
+              adult: isAdult },
           });
           syncUrl();
         };
         let readyTimer = null;
+        let readyPoll = null;
         const cleanup = () => {
           clearTimeout(readyTimer);
+          clearInterval(readyPoll);
           readyTimer = null;
+          readyPoll = null;
           if (playerErrorHandler === onError) playerErrorHandler = null;
           player.removeEventListener('error', onError);
           player.removeEventListener('loadedmetadata', onReady);
@@ -1134,10 +1273,24 @@ async function openDetail(item) {
         attemptCleanup = cleanup;
         playerErrorHandler = onError;
         player.addEventListener('error', onError);
-        if (player.readyState >= 1 && player.currentSrc === url) {
+        const myLoadSeq = videoLoadSeq;
+        if (player.readyState >= 1 &&
+            (player.currentSrc === url || videoMetadataSeq === myLoadSeq)) {
           readyTimer = setTimeout(onReady, 300);
         }
         player.addEventListener('loadedmetadata', onReady);
+        // MSE (hls/dash): currentSrc blob dan loadedmetadata bisa
+        // terlewat sebelum listener terpasang; poll generation-nya.
+        let pollLeft = 60;
+        readyPoll = setInterval(() => {
+          if (seq !== applySeq || --pollLeft < 0) {
+            clearInterval(readyPoll); readyPoll = null; return;
+          }
+          if (player.readyState >= 1 && videoMetadataSeq === myLoadSeq) {
+            clearInterval(readyPoll); readyPoll = null;
+            onReady();
+          }
+        }, 250);
       };
       data.sources.forEach((source, index) => {
         const btn = document.createElement('button');
@@ -1203,6 +1356,7 @@ $('stop-playing').addEventListener('click', () => {
   currentStateKey = '';
   failedStateKey = '';
   amHost = false;
+  currentAdult = false;
   resumeArmedKey = '';
   stopEngines();
   applyCaption(null);
@@ -1305,6 +1459,12 @@ const canControl = () => amHost || !hostId || hostId === myId;
 function setControlsHidden(hidden) {
   $('player-wrap').classList.toggle('controls-hidden', hidden);
   const controls = $('player-controls');
+  if (hidden && controls.contains(document.activeElement)) {
+    // Fokus jangan jatuh ke body: pindah ke wadah player.
+    const wrap = $('player-wrap');
+    wrap.tabIndex = -1;
+    wrap.focus({ preventScroll: true });
+  }
   controls.setAttribute('aria-hidden', String(hidden));
   if ('inert' in controls) controls.inert = hidden;
   controls.querySelectorAll('button, input').forEach((el) => {

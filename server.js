@@ -160,10 +160,19 @@ const PUBLIC_SUFFIXES = new Set([
   'firebaseapp.com', 'web.app', 'appspot.com', 'azurewebsites.net',
   's3.amazonaws.com', 'r2.cloudflarestorage.com', 'cloudfront.net',
 ]);
+function isIpHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  return host.includes(':') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
+    /^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host);
+}
 function registrableDomain(hostname) {
-  const parts = String(hostname || '').toLowerCase().replace(/\.+$/, '')
-    .split('.').filter(Boolean);
-  if (parts.length <= 2) return parts.join('.');
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  const parts = host.split('.').filter(Boolean);
+  // IP dan host satu label tidak punya registrable domain: kembalikan
+  // host utuh supaya 45.67.89.10 tidak "se-domain" dengan evil.89.10.
+  if (isIpHost(host) || parts.length <= 2) return host;
   const suffix3 = parts.slice(-3).join('.');
   const suffix2 = parts.slice(-2).join('.');
   if (PUBLIC_SUFFIXES.has(suffix3)) return parts.slice(-4).join('.');
@@ -515,7 +524,9 @@ function createAppServer(options = {}) {
                 catalogRetryAt = Date.now() + 60 * 1000;
                 if (!catalogCache) {
                   catalogCache = catalog;
-                  catalogCacheAt = 0;
+                  // Error pertama pun punya TTL: sajikan 60 detik,
+                  // jangan anggap selalu kedaluwarsa.
+                  catalogCacheAt = Date.now() - CATALOG_TTL_MS + 60 * 1000;
                 }
               }
               logEvent('catalog', {
@@ -548,13 +559,22 @@ function createAppServer(options = {}) {
     // per menit; selebihnya tetap dilayani tapi tidak disimpan,
     // jadi cache sah tidak terdesak query unik beruntun.
     let store = true;
-    if (ip && !hit) {
+    let recordNewKey = null;
+    if (ip) {
       const nowKeys = Date.now();
       const hits = (movieNewKeysByIp.get(ip) || [])
         .filter((at) => nowKeys - at < 60000);
       if (hits.length >= 60) store = false;
-      else hits.push(nowKeys);
       movieNewKeysByIp.set(ip, hits);
+      // Jatah hanya dibakar sesudah fn() sukses: error upstream
+      // tidak menghukum pengguna sah.
+      recordNewKey = () => {
+        const at = Date.now();
+        const fresh = (movieNewKeysByIp.get(ip) || [])
+          .filter((x) => at - x < 60000);
+        fresh.push(at);
+        movieNewKeysByIp.set(ip, fresh);
+      };
       if (movieNewKeysByIp.size > 5000) {
         for (const [k, v] of movieNewKeysByIp) {
           if (!v.length || nowKeys - v[v.length - 1] > 60000) {
@@ -566,14 +586,15 @@ function createAppServer(options = {}) {
         }
       }
     }
-    const promise = cachedInner(key, ttlMs, fn, store)
+    const promise = cachedInner(key, ttlMs, fn, store, recordNewKey)
       .finally(() => movieInFlight.delete(key));
     movieInFlight.set(key, promise);
     return promise;
   }
-  async function cachedInner(key, ttlMs, fn, store = true) {
+  async function cachedInner(key, ttlMs, fn, store = true, recordNewKey = null) {
     const value = await fn();
     if (!store) return value;
+    if (recordNewKey) recordNewKey();
     if (movieCache.size >= 300) {
       for (const [oldKey, old] of movieCache) {
         if (Date.now() - old.at > 10 * 60 * 1000) movieCache.delete(oldKey);
@@ -663,7 +684,7 @@ function createAppServer(options = {}) {
   // room memutar alamat yang sama.
   const streamRegistry = new Map();
   const streamByKey = new Map();
-  function registerStream(url, headers) {
+  function registerStream(url, headers, parentUrl = '') {
     const safeHeaders = {};
     for (const [name, value] of Object.entries(headers || {}).slice(0, 20)) {
       if (!/^[a-z0-9-]{1,64}$/i.test(name) ||
@@ -678,6 +699,7 @@ function createAppServer(options = {}) {
     const existing = existingId && streamRegistry.get(existingId);
     if (existing && existing.expires > Date.now()) {
       existing.lastUsed = Date.now();
+      if (parentUrl) existing.parentUrl = String(parentUrl);
       existing.expires = Date.now() + 6 * 3600 * 1000;
       // Pindah ke ujung Map = urutan LRU tanpa sort.
       streamRegistry.delete(existingId);
@@ -686,6 +708,7 @@ function createAppServer(options = {}) {
     }
     const id = crypto.randomBytes(12).toString('base64url');
     streamRegistry.set(id, { url, headers: safeHeaders, key,
+      parentUrl: String(parentUrl || ''),
       expires: Date.now() + 6 * 3600 * 1000, lastUsed: Date.now() });
     streamByKey.set(key, id);
     if (streamRegistry.size > 2000) {
@@ -708,8 +731,17 @@ function createAppServer(options = {}) {
     }
     return `/api/stream/${id}`;
   }
+  function sameRegistrableDomain(a, b) {
+    const ha = hostOf(a); const hb = hostOf(b);
+    if (!ha || !hb || isIpHost(ha) || isIpHost(hb)) return ha === hb && Boolean(ha);
+    if (!ha.includes('.') || !hb.includes('.')) return ha === hb;
+    return registrableDomain(ha) === registrableDomain(hb);
+  }
   function headersForHost(headers, fromUrl, toUrl) {
-    if (hostOf(fromUrl) === hostOf(toUrl) || proxyHostAllowed(hostOf(toUrl))) {
+    // Segmen sibling se-registrable-domain tetap butuh cookie/sign
+    // header playlist induknya, sama seperti host yang sama persis.
+    if (hostOf(fromUrl) === hostOf(toUrl) || proxyHostAllowed(hostOf(toUrl)) ||
+        sameRegistrableDomain(fromUrl, toUrl)) {
       return headers || {};
     }
     return Object.fromEntries(Object.entries(headers || {})
@@ -794,6 +826,12 @@ function createAppServer(options = {}) {
   let activePosters = 0;
   const POSTER_MAX_BYTES = 3 * 1024 * 1024;
   const POSTER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+  function clampPosterBytes(context) {
+    if (posterCacheBytes < 0) {
+      logEvent('poster-cache-drift', { context, bytes: posterCacheBytes });
+      posterCacheBytes = 0;
+    }
+  }
   function storePoster(url, type, buf) {
     // Hitung dari entri yang benar-benar ada saat ini (bukan tangkapan
     // basi sebelum fetch), supaya race tidak membuat penghitung negatif.
@@ -809,7 +847,7 @@ function createAppServer(options = {}) {
       posterCache.delete(oldestKey);
       if (oldest) posterCacheBytes -= oldest.buf.length;
     }
-    if (posterCacheBytes < 0) posterCacheBytes = 0;
+    clampPosterBytes('store');
   }
   async function fetchPoster(url) {
     // Upstream poster sesekali gagal sesaat: coba dua kali.
@@ -870,32 +908,45 @@ function createAppServer(options = {}) {
           isPrivateHost(hostOf(url))) {
         return res.status(400).json({ error: 'poster tidak valid' });
       }
-      // Dedupe in-flight: permintaan kembar berbagi satu fetch.
-      let pending = posterInFlight.get(url);
-      if (!pending) {
+      // Dedupe in-flight: permintaan kembar berbagi satu fetch,
+      // penunggu per URL dibatasi supaya koneksi tidak menumpuk.
+      let entry = posterInFlight.get(url);
+      if (entry && entry.followers >= 64) {
+        if (cachedPoster) {
+          res.set('content-type', cachedPoster.type);
+          res.set('cache-control', 'no-cache');
+          return res.send(cachedPoster.buf);
+        }
+        return res.status(429).json({ error: 'poster sibuk, tunggu sebentar' });
+      }
+      if (!entry) {
         if (activePosters >= 32) {
           if (cachedPoster) {
             res.set('content-type', cachedPoster.type);
+            res.set('cache-control', 'no-cache');
             return res.send(cachedPoster.buf);
           }
           return res.status(429).json({ error: 'poster sibuk, tunggu sebentar' });
         }
         activePosters++;
-        pending = fetchPoster(url)
+        entry = { followers: 0, promise: null };
+        entry.promise = fetchPoster(url)
           .catch(() => null)
           .finally(() => {
             activePosters--;
             posterInFlight.delete(url);
           });
-        posterInFlight.set(url, pending);
-      }
-      const fresh = await pending;
+        posterInFlight.set(url, entry);
+      } else entry.followers++;
+      const fresh = await entry.promise;
       const serve = fresh || posterCache.get(url) || cachedPoster;
       if (!serve) {
         return res.status(502).json({ error: 'poster gagal' });
       }
       res.set('content-type', serve.type);
-      res.set('cache-control', 'private, max-age=86400');
+      // Poster basi jangan dikunci browser 24 jam: upstream pulih,
+      // permintaan berikut harus mengambil yang segar.
+      res.set('cache-control', fresh ? 'private, max-age=86400' : 'no-cache');
       return res.send(serve.buf);
     });
   const sourcesInFlight = new Map();
@@ -913,13 +964,17 @@ function createAppServer(options = {}) {
     const fresh = true;
     const fromCache = false;
     const sourcesKey = `${provider.id}:${id}:${detailPath}:${se}:${ep}`;
-    if (!sourcesInFlight.has(sourcesKey)) {
-      sourcesInFlight.set(sourcesKey,
-        Promise.resolve()
-          .then(() => provider.loadLinks(id, detailPath, se, ep))
+    let sourcesPromise = sourcesInFlight.get(sourcesKey);
+    if (!sourcesPromise) {
+      sourcesPromise = Promise.resolve()
+        .then(() => provider.loadLinks(id, detailPath, se, ep));
+      if (sourcesInFlight.size < 200) {
+        sourcesInFlight.set(sourcesKey, sourcesPromise
           .finally(() => sourcesInFlight.delete(sourcesKey)));
+        sourcesPromise = sourcesInFlight.get(sourcesKey);
+      }
     }
-    const sources = await sourcesInFlight.get(sourcesKey);
+    const sources = await sourcesPromise;
     const sourceList = Array.isArray(sources) ? sources : (sources.sources || []);
     const captions = Array.isArray(sources) ? [] : (sources.captions || []);
     noteSources('server', sourceList, { id, detailPath, se, ep, cached: fromCache, fresh });
@@ -954,14 +1009,28 @@ function createAppServer(options = {}) {
 
   // Caption hanya dari host allowlist; host asing ditolak supaya
   // browser penonton tidak mengambil URL arbitrer dari host room.
+  const captionRejectLoggedAt = new Map();
   const safeCaptionUrl = (raw) => {
     const url = String(raw || '').slice(0, 2000);
-    if (!isHttpUrl(url) || isPrivateHost(hostOf(url)) ||
-        !proxyHostAllowed(hostOf(url))) return '';
-    try {
-      const parsed = new URL(url);
-      if (parsed.port && !['80', '443'].includes(parsed.port)) return '';
-    } catch { return ''; }
+    if (!url) return '';
+    let ok = isHttpUrl(url) && !isPrivateHost(hostOf(url)) &&
+      proxyHostAllowed(hostOf(url));
+    if (ok) {
+      try {
+        const parsed = new URL(url);
+        if (parsed.port && !['80', '443'].includes(parsed.port)) ok = false;
+      } catch { ok = false; }
+    }
+    if (!ok) {
+      const host = hostOf(url) || '(tidak valid)';
+      const last = captionRejectLoggedAt.get(host) || 0;
+      if (Date.now() - last > 10 * 60 * 1000) {
+        if (captionRejectLoggedAt.size > 500) captionRejectLoggedAt.clear();
+        captionRejectLoggedAt.set(host, Date.now());
+        logEvent('caption-rejected', { host });
+      }
+      return '';
+    }
     return url;
   };
   // Browser mendaftarkan URL sumbernya supaya bisa diproksi server.
@@ -1060,8 +1129,22 @@ function createAppServer(options = {}) {
       res.status(404).send('Sumber kedaluwarsa, pilih lagi dari daftar sumber.');
       return;
     }
-    const cooldownKey = entry.key || entry.url;
-    if (Date.now() < (cdnCooldownUntil.get(cooldownKey) || 0)) {
+    // Kunci cooldown dari URL saja (tanpa header/query): mendaftarkan
+    // ulang URL sama dengan header lain tidak melewati cooldown, dan
+    // 429 segmen ikut mendinginkan playlist induknya.
+    const cooldownKeyOf = (u) => {
+      try { const x = new URL(u); return `${x.origin}${x.pathname}`; }
+      catch { return String(u || ''); }
+    };
+    const cooldownKeys = [...new Set([
+      cooldownKeyOf(entry.url),
+      ...(registered && registered.url !== entry.url
+        ? [cooldownKeyOf(registered.url)] : []),
+      ...(entry.parentUrl ? [cooldownKeyOf(entry.parentUrl)] : []),
+      ...(registered && registered.parentUrl
+        ? [cooldownKeyOf(registered.parentUrl)] : []),
+    ])];
+    if (cooldownKeys.some((k) => Date.now() < (cdnCooldownUntil.get(k) || 0))) {
       noteStream({ status: 503, host: hostOf(entry.url), range, error: 'cooldown 429 aktif' });
       res.status(503).type('text/plain')
         .send('CDN lagi membatasi server, tunggu dulu baru coba lagi.');
@@ -1127,7 +1210,9 @@ function createAppServer(options = {}) {
       try { upstream = await attempt(2); } catch { /* pakai respons sebelumnya */ }
     }
     if (upstream.status === 429) {
-      cdnCooldownUntil.set(cooldownKey, Date.now() + 10 * 60 * 1000);
+      for (const k of cooldownKeys) {
+        cdnCooldownUntil.set(k, Date.now() + 10 * 60 * 1000);
+      }
     }
     if (!upstream.ok && upstream.status !== 206) {
       logEvent('stream-error', { host: hostOf(entry.url),
@@ -1186,36 +1271,73 @@ function createAppServer(options = {}) {
       const lines = text.split('\n');
       const segmentTotal = lines
         .filter((line) => line.trim() && !line.trim().startsWith('#')).length;
-      if (lines.length > 2000 || segmentTotal > 500) {
+      if (lines.length > 10000 || segmentTotal > 5000) {
         res.status(502).type('text/plain').send('Playlist terlalu panjang.');
         return;
       }
-      // Segmen/URI hanya didaftarkan bila host-nya allowlist atau
-      // se-registrable-domain dengan playlist; host asing dibuang,
-      // URL aslinya tidak pernah bocor ke klien.
-      const entryDomain = registrableDomain(hostOf(entry.url));
-      const segmentAllowed = (target) => isHttpUrl(target) &&
-        !isPrivateHost(hostOf(target)) &&
-        (proxyHostAllowed(hostOf(target)) ||
-         registrableDomain(hostOf(target)) === entryDomain);
-      const rewritten = lines.map((line) => {
+      // Segmen/URI hanya didaftarkan bila https port standar dan
+      // host-nya allowlist atau se-registrable-domain (domain asli,
+      // bukan IP/satu label) dengan playlist; URL asli tidak bocor.
+      const segmentAllowed = (target) => {
+        let parsed;
+        try { parsed = new URL(target); } catch { return false; }
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+        if (parsed.port && parsed.port !== '443') return false;
+        const host = parsed.hostname;
+        if (isPrivateHost(host)) return false;
+        return proxyHostAllowed(host) ||
+          sameRegistrableDomain(entry.url, target);
+      };
+      const out = [];
+      let rejectPlaylist = false;
+      for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed) return line;
+        if (!trimmed) { out.push(line); continue; }
         if (trimmed.startsWith('#')) {
-          return line.replace(/URI="([^"]+)"/g, (m, uri) => {
+          let dropLine = false;
+          const rewrittenLine = line.replace(/URI="([^"]+)"/g, (m, uri) => {
             try {
               const target = new URL(uri, entry.url).href;
-              if (!segmentAllowed(target)) return 'URI=""';
-              return `URI="${registerStream(target, headersForHost(entry.headers, entry.url, target))}"`;
-            } catch { return 'URI=""'; }
+              if (!segmentAllowed(target)) {
+                // Key/map asing: playlist tidak bisa diputar utuh,
+                // tolak semuanya daripada URI="" yang merusak.
+                if (/^#EXT-X-(KEY|MAP)\b/.test(trimmed)) rejectPlaylist = true;
+                else dropLine = true;
+                return m;
+              }
+              return `URI="${registerStream(target,
+                headersForHost(entry.headers, entry.url, target), entry.url)}"`;
+            } catch {
+              if (/^#EXT-X-(KEY|MAP)\b/.test(trimmed)) rejectPlaylist = true;
+              else dropLine = true;
+              return m;
+            }
           });
+          if (!dropLine) out.push(rewrittenLine);
+          continue;
         }
         try {
           const target = new URL(trimmed, entry.url).href;
-          if (!segmentAllowed(target)) return '#segmen-asing-dibuang';
-          return registerStream(target, headersForHost(entry.headers, entry.url, target));
-        } catch { return '#segmen-asing-dibuang'; }
-      }).join('\n');
+          if (!segmentAllowed(target)) {
+            // Buang segmen asing beserta EXTINF/STREAM-INF di atasnya
+            // supaya playlist hasil tetap valid.
+            const prev = out.length ? out[out.length - 1].trim() : '';
+            if (/^#EXTINF\b/.test(prev) || /^#EXT-X-STREAM-INF\b/.test(prev)) out.pop();
+            continue;
+          }
+          out.push(registerStream(target,
+            headersForHost(entry.headers, entry.url, target), entry.url));
+        } catch {
+          const prev = out.length ? out[out.length - 1].trim() : '';
+          if (/^#EXTINF\b/.test(prev) || /^#EXT-X-STREAM-INF\b/.test(prev)) out.pop();
+        }
+      }
+      if (rejectPlaylist) {
+        res.status(502).type('text/plain')
+          .send('Playlist berisi key/map dari host tidak diizinkan.');
+        return;
+      }
+      const rewritten = out.join('\n');
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
       res.send(rewritten);
       return;
@@ -1232,12 +1354,14 @@ function createAppServer(options = {}) {
     const reader = upstream.body.getReader();
     req.on('close', () => reader.cancel().catch(() => {}));
     let bytes = 0;
+    let truncated = false;
     const streamStarted = Date.now();
     try {
       for (;;) {
         // Batas durasi total: upstream yang menetes 1 byte/29 detik
         // tidak boleh menahan slot stream selamanya.
         if (Date.now() - streamStarted > 30 * 60 * 1000) {
+          truncated = true;
           await reader.cancel().catch(() => {});
           break;
         }
@@ -1245,12 +1369,24 @@ function createAppServer(options = {}) {
         if (done) break;
         bytes += value.length;
         if (!res.write(Buffer.from(value))) {
-          await new Promise((resolve) => {
-            const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
-            res.once('drain', done);
-            res.once('close', done);
+          // Klien lambat yang berhenti membaca juga dibatasi:
+          // drain tidak datang 30 detik = putus, slot bebas.
+          const drained = await new Promise((resolve) => {
+            const timer = setTimeout(() => { cleanup(); resolve(false); }, 30000);
+            const cleanup = () => {
+              clearTimeout(timer);
+              res.off('drain', onDrain); res.off('close', onClose);
+            };
+            const onDrain = () => { cleanup(); resolve(true); };
+            const onClose = () => { cleanup(); resolve(false); };
+            res.once('drain', onDrain);
+            res.once('close', onClose);
           });
-          if (res.destroyed) break;
+          if (!drained || res.destroyed) {
+            truncated = !res.destroyed;
+            await reader.cancel().catch(() => {});
+            break;
+          }
         }
       }
     } catch { /* klien putus di tengah */ }
@@ -1259,7 +1395,10 @@ function createAppServer(options = {}) {
         host: hostOf(entry.url), bytes, durationMs: Date.now() - streamStarted,
       });
     }
-    res.end();
+    // Terpotong di tengah (batas 30 menit/drain macet): hancurkan
+    // koneksi, jangan end normal yang terlihat seperti selesai.
+    if (truncated && !res.destroyed) res.destroy();
+    else res.end();
   };
   const streamHandler = async (req, res) => {
     const ip = req.ip || 'unknown';
@@ -1309,6 +1448,7 @@ function createAppServer(options = {}) {
       rooms.set(code, {
         code,
         hostId: '',
+        hostSeenAt: 0,
         members: new Map(),
         chat: [],
         state: { url: '', title: '', playing: false, position: 0, updatedAt: Date.now(), by: '', meta: null },
@@ -1408,7 +1548,7 @@ function createAppServer(options = {}) {
         }
         joined = { room, id, name, roomToken };
         room.members.set(id, { ws, name });
-        if (!room.hostId) room.hostId = id;
+        if (!room.hostId) { room.hostId = id; room.hostSeenAt = Date.now(); }
         ws.send(
           JSON.stringify({
             type: 'joined',
@@ -1435,6 +1575,9 @@ function createAppServer(options = {}) {
       }
 
       if (msg.type === 'ping') {
+        if (joined && joined.room.hostId === joined.id) {
+          joined.room.hostSeenAt = Date.now();
+        }
         if (Date.now() - lastPingAt < 200) return;
         lastPingAt = Date.now();
         // Ukur offset jam klien<->server buat patokan anchor.
@@ -1472,7 +1615,11 @@ function createAppServer(options = {}) {
         // host keluar tanpa pengganti); sesudah stop pun host tetap
         // host, penonton tidak bisa merebut room.
         const hasHost = Boolean(room.hostId) && room.members.has(room.hostId);
-        if (msg.action === 'url' && !isHost && hasHost) return;
+        // Host macet (tab suspend, anchor/ping basi >2 menit) boleh
+        // digantikan penonton yang memulai judul baru.
+        const hostStale = hasHost && now - (room.hostSeenAt || 0) > 2 * 60 * 1000;
+        if (msg.action === 'url' && !isHost && hasHost && !hostStale) return;
+        if (isHost) room.hostSeenAt = now;
         if (msg.action !== 'url' && !isHost) return;
         // Anchor punya timestamp sendiri: heartbeat tidak boleh
         // menelan perintah play/pause/seek host sesudahnya.
@@ -1520,6 +1667,7 @@ function createAppServer(options = {}) {
             mode: 'proksi',
           } : null;
           room.hostId = joined.id;
+          room.hostSeenAt = now;
           state.position = 0;
           state.playing = true;
         } else if (msg.action === 'play') {
@@ -1573,7 +1721,10 @@ function createAppServer(options = {}) {
       if (room.members.size === 0) {
         rooms.delete(room.code);
       } else {
-        if (room.hostId === id) room.hostId = room.members.keys().next().value;
+        if (room.hostId === id) {
+          room.hostId = room.members.keys().next().value;
+          room.hostSeenAt = Date.now();
+        }
         broadcast(room, { type: 'members', members: memberNames(room), hostId: room.hostId });
         broadcast(room, {
           type: 'chat',
@@ -1621,7 +1772,7 @@ function createAppServer(options = {}) {
         movieNewKeysByIp.delete(k);
       }
     }
-    if (posterCacheBytes < 0) posterCacheBytes = 0;
+    clampPosterBytes('cleanup');
   }, 10 * 60 * 1000);
   cleanup.unref();
   const heartbeat = setInterval(() => {

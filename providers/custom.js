@@ -10,6 +10,12 @@ const { Agent, fetch: undiciFetch } = require('undici');
 const base = String(process.env.CUSTOM_PROVIDER_URL || '').replace(/\/+$/, '');
 
 // Daftar host privat sama persis dengan moviebox.js.
+function is6to4Private(host) {
+  const m = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/.exec(host);
+  if (!m) return true;
+  const a = parseInt(m[1], 16); const b = parseInt(m[2], 16);
+  return isPrivateHost(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
+}
 function isPrivateHost(hostname) {
   const host = String(hostname || '').toLowerCase()
     .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
@@ -19,7 +25,7 @@ function isPrivateHost(hostname) {
     /^f[cd][0-9a-f]{2}:/.test(host) || /^ff[0-9a-f]{2}:/.test(host) ||
     host.startsWith('::ffff:') || host.startsWith('64:ff9b:') ||
     host.startsWith('2001:db8:') || /^2001:0{1,4}:/.test(host) ||
-    host.startsWith('2002:') ||
+    is6to4Private(host) ||
     /^(0\.|127\.|10\.|192\.168\.|169\.254\.|192\.0\.0\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
@@ -39,7 +45,7 @@ async function lookupWithTimeout(host, ms = 3000) {
   } finally { clearTimeout(timer); }
 }
 
-async function assertPublicHttps(url) {
+async function assertPublicHttps(url, deadline = 0) {
   const target = new URL(url);
   if (target.protocol !== 'https:' || target.username || target.password) {
     throw new Error('provider custom wajib https');
@@ -50,7 +56,10 @@ async function assertPublicHttps(url) {
   if (isPrivateHost(target.hostname)) throw new Error('host tidak diizinkan');
   const host = target.hostname.replace(/^\[|\]$/g, '');
   if (/^[\d.]+$/.test(host) || host.includes(':')) return;
-  const records = await lookupWithTimeout(host);
+  const budget = deadline
+    ? Math.min(3000, deadline - Date.now()) : 3000;
+  if (budget <= 0) throw new Error('provider custom deadline habis');
+  const records = await lookupWithTimeout(host, budget);
   if (!records.length || records.some((r) => isPrivateHost(r.address))) {
     throw new Error('host tidak diizinkan');
   }
@@ -106,7 +115,10 @@ async function getJson(path) {
   for (let hop = 0; hop < 4; hop++) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('provider custom deadline habis');
-    await assertPublicHttps(current);
+    await assertPublicHttps(current, deadline);
+    if (Date.now() >= deadline) {
+      throw new Error('provider custom deadline habis');
+    }
     const res = await undiciFetch(current, {
       redirect: 'manual',
       signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
@@ -169,12 +181,12 @@ function cleanItem(item) {
 const cleanItems = (value) => asArray(value).slice(0, 60)
   .map(cleanItem).filter(Boolean);
 const STREAM_HEADER_ALLOW = /^(referer|cookie|origin|user-agent|accept|accept-language|range)$/i;
-const STREAM_HEADER_SIGN = /^x-(sign|signature)(-[a-z0-9]+)?$/i;
+const STREAM_HEADER_SIGN = /^x-(sign|signature)[a-z0-9-]{0,40}$/i;
 function cleanHeaders(headers) {
   const out = {};
   for (const [name, value] of
-    Object.entries(headers && typeof headers === 'object' ? headers : {})
-      .slice(0, 12)) {
+    Object.entries(headers && typeof headers === 'object' ? headers : {})) {
+    if (Object.keys(out).length >= 12) break;
     if (!STREAM_HEADER_ALLOW.test(name) && !STREAM_HEADER_SIGN.test(name)) continue;
     out[name] = str(value, 2000).replace(/[\r\n]/g, '');
   }

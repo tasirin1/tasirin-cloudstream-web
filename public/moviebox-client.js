@@ -16,7 +16,10 @@ window.MovieBoxClient = (() => {
   const JSON_CAP = 5 * 1024 * 1024;
   async function readJsonCapped(response) {
     const declared = Number(response.headers.get('content-length')) || 0;
-    if (declared > JSON_CAP) return null;
+    if (declared > JSON_CAP) {
+      if (response.body) response.body.cancel().catch(() => {});
+      return null;
+    }
     if (!response.body || !response.body.getReader) {
       const text = await response.text().catch(() => '');
       if (text.length > JSON_CAP) return null;
@@ -38,11 +41,24 @@ window.MovieBoxClient = (() => {
     try { return JSON.parse(new TextDecoder().decode(buf)); }
     catch { return null; }
   }
+  // Gabung timeout + signal pembatalan; fallback manual bila
+  // AbortSignal.any/timeout tidak tersedia (browser lama).
   const fetchSignal = (ms, signal) => {
-    const timeout = AbortSignal.timeout(ms);
-    if (!signal) return timeout;
-    return typeof AbortSignal.any === 'function'
-      ? AbortSignal.any([timeout, signal]) : timeout;
+    if (typeof AbortSignal.any === 'function' &&
+        typeof AbortSignal.timeout === 'function') {
+      const timeout = AbortSignal.timeout(ms);
+      return signal ? AbortSignal.any([timeout, signal]) : timeout;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    const done = () => clearTimeout(timer);
+    controller.signal.addEventListener('abort', done, { once: true });
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort',
+        () => controller.abort(), { once: true });
+    }
+    return controller.signal;
   };
   const diagPush = (ctx, msg) => { if (ctx && ctx.diag) ctx.diag.push(msg); };
 
@@ -398,11 +414,18 @@ window.MovieBoxClient = (() => {
     sourcesAbort = new AbortController();
     const ctx = { seq, signal: sourcesAbort.signal, diag: [], captions: [] };
     const inner = sourcesInner(id, detailPath, se, ep, ctx);
+    let timer = null;
     return Promise.race([
       inner,
-      new Promise((_, reject) => setTimeout(
-        () => reject(new Error('sumber timeout')), 45000)),
-    ]);
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          // Timeout membatalkan run aslinya, bukan cuma promise-nya:
+          // run basi tidak menulis lastCaptions/diag/log sesudahnya.
+          if (seq === sourcesSeq && sourcesAbort) sourcesAbort.abort();
+          reject(new Error('sumber timeout'));
+        }, 45000);
+      }),
+    ]).finally(() => clearTimeout(timer));
   }
 
   async function sourcesInner(id, detailPath, se = 0, ep = 0, ctx) {
@@ -590,8 +613,13 @@ window.MovieBoxClient = (() => {
     return items;
   }
 
+  function cancelSources() {
+    sourcesSeq++;
+    if (sourcesAbort) sourcesAbort.abort();
+    window.MovieBoxClient.lastCaptions = [];
+  }
   const provider = { id: 'moviebox', name: 'MovieBox', sources,
-    adultCatalog, adultSearch,
+    cancelSources, adultCatalog, adultSearch,
     setRoomToken: (token) => { roomToken = String(token || ''); },
     _test: { md5Hex, xClientToken, xTrSignature } };
   if (window.Providers) window.Providers.register(provider);
