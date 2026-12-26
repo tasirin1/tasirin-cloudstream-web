@@ -3,7 +3,7 @@
 // layout sama XVideos. detailPath = id numerik. Sumber: mediaDefinitions
 // menunjuk endpoint /media/hls/?s=... yang membalas JSON daftar kualitas
 // HLS (terverifikasi 2026-12-26: katalog + JSON + Range HLS 206).
-const { UA, decodeEntities, fetchPage, pageOf } = require('./adult-common');
+const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
   'anal', 'lesbian', 'latina', 'japanese', 'korean', 'indian', 'thai',
   'threesome', 'pov', 'creampie', 'blowjob', 'hardcore', 'ebony',
@@ -31,9 +31,7 @@ function make(cfg) {
         (/title="([^"]*)"/i.exec(block) || [])[1] ||
         (/alt="([^"]*)"/i.exec(block) || [])[1] || '');
       if (!title) continue;
-      const poster = ((/data-src="(https:\/\/[^"]+\.jpg[^"]*)"/i.exec(block) || [])[1] ||
-        (/data-srcset="(https:\/\/[^"\s]+)/i.exec(block) || [])[1] || '')
-        .replace(/&amp;/g, '&');
+      const poster = posterFromBlock(block);
       const dur = (/<var[^>]*>([^<]+)<\/var>/i.exec(block) || [])[1] ||
         (/class="[^"]*duration[^"]*"[^>]*>([^<]+)</i.exec(block) || [])[1] || '';
       seen.add(id);
@@ -57,8 +55,7 @@ function make(cfg) {
         (/title="([^"]*)"/i.exec(around) || [])[1] ||
         (/alt="([^"]*)"/i.exec(around) || [])[1] || '');
       if (!title) continue;
-      const poster = ((/(?:data-src|src)="(https:\/\/[^"]+\.jpg[^"]*)"/i
-        .exec(around) || [])[1] || '').replace(/&amp;/g, '&');
+      const poster = posterFromBlock(around);
       seen.add(id);
       items.push({ id, title, poster, year: '', type: 'movie',
         rating: '', adult: true, provider: cfg.id, detailPath: id });

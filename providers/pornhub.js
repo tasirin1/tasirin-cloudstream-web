@@ -3,7 +3,7 @@
 // Kategori pertama trending/paling banyak ditonton dunia (?o=mv,
 // terverifikasi 2026-12-26 keluar item + sumber HLS mediaDefinitions);
 // kategori lain pencarian terurut most-viewed.
-const { UA, decodeEntities, fetchPage, pageOf } = require('./adult-common');
+const { UA, decodeEntities, fetchPage, pageOf, posterFromBlock } = require('./adult-common');
 const BASE = 'https://www.pornhub.com';
 const HOSTS = ['www.pornhub.com', 'pornhub.com'];
 const CATS = ['indonesia', 'asian', 'amateur', 'milf', 'teen', 'big tits',
@@ -35,9 +35,7 @@ function parseList(html) {
       (/href="\/view_video\.php\?viewkey=[^"]*" title="([^"]*)"/i.exec(block) || [])[1] ||
       (/title="([^"]*)" class="[^"]*linkVideoThumb/i.exec(block) || [])[1] || '');
     if (!title) continue;
-    const poster = ((/data-image="(https:\/\/[^"]+)"/i.exec(block) || [])[1] ||
-      (/<img src="(https:\/\/[^"]+)"/i.exec(block) || [])[1] || '')
-      .replace(/&amp;/g, '&');
+    const poster = posterFromBlock(block);
     const dur = (/<var class="duration">([^<]+)<\/var>/i.exec(block) || [])[1] || '';
     seen.add(vk);
     items.push({ id: vk, title, poster, year: decodeEntities(dur),

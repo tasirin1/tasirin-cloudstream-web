@@ -640,8 +640,15 @@ function createAppServer(options = {}) {
     const value = await fn();
     // Hasil kosong tidak disimpan: katalog/sumber 0 (mis. varian
     // halaman upstream sesaat) tidak boleh terkunci TTL + ETag 304.
+    // Katalog yang mayoritas posternya kosong juga tidak disimpan:
+    // itu tanda varian markup lazy belum ke-parse, bukan katalog
+    // sehat (log 2026-12-26: pornhub 0/26, youporn/tube8 1/15).
+    const posterKosong = value && Array.isArray(value.items) &&
+      value.items.length > 0 &&
+      value.items.filter((i) => hostOf(i && i.poster)).length * 2 <
+        value.items.length;
     const empty = value && ((Array.isArray(value.items) && !value.items.length) ||
-      (Array.isArray(value.sources) && !value.sources.length));
+      (Array.isArray(value.sources) && !value.sources.length) || posterKosong);
     if (!store || empty) return value;
     if (recordNewKey) recordNewKey();
     if (movieCache.size >= 300) {
@@ -683,6 +690,13 @@ function createAppServer(options = {}) {
         });
       }
       if (count === 0) res.set('cache-control', 'no-store');
+      // Katalog mayoritas poster kosong: jangan terkunci ETag 304
+      // browser, refresh berikutnya wajib coba upstream lagi.
+      if (data && Array.isArray(data.items) && data.items.length &&
+          data.items.filter((i) => hostOf(i && i.poster)).length * 2 <
+            data.items.length) {
+        res.set('cache-control', 'no-store');
+      }
       res.json(data);
     } catch (err) {
       logEvent('movie-error', {

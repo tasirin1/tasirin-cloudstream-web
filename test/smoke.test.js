@@ -632,6 +632,17 @@ test('provider xnxx+pornhub: 18+, trending awal, parser katalog/sumber', async (
     + '<var class="duration">6:00</var></li>');
   assert.equal(pitems[0].detailPath, 'abc123');
   assert.equal(pitems[0].adult, true);
+  // Varian live: img multi-baris, poster di data-mediumthumb/src,
+  // avatar channel di blok yang sama tidak boleh kepilih.
+  const pitems2 = ph._parseList('<li class="pcVideoListItem" '
+    + 'data-video-vkey="def456"><a href="/view_video.php?viewkey=def456" '
+    + 'title="Judul PH2" class="linkVideoThumb">\n<img\n'
+    + 'src="https://pix-fl.phncdn.com/videos/1/original.jpg?x=1&amp;y=2"\n'
+    + 'data-mediumthumb="https://pix-fl.phncdn.com/videos/1/medium.jpg">'
+    + '<img data-image="https://ei.phncdn.com/pics/avatar200x200.jpg">'
+    + '</a><var class="duration">7:00</var></li>');
+  assert.match(pitems2[0].poster, /phncdn\.com\/videos\/1\//);
+  assert.doesNotMatch(pitems2[0].poster, /avatar/);
   const ps = ph._parseSources('"mediaDefinitions":[{"format":"hls",'
     + '"quality":"720","videoUrl":"https:\\/\\/ev-h.phncdn.com\\/a\\/master.m3u8"}]');
   assert.equal(ps.length, 1);
@@ -694,6 +705,27 @@ test('provider dewasa baru: redtube/youporn/tube8/porntrex/sexvid 18+', async ()
     'sexvid.xxx']) {
     assert.ok(server.includes(h), `allowlist ${h} hilang`);
   }
+  // Varian lazy youporn/tube8: src kosong, poster di srcset /
+  // data-original / <source>, bukan data-src .jpg.
+  for (const id of ['youporn', 'tube8']) {
+    const p = providers.get(id);
+    const host = id === 'youporn' ? 'fi1.ypncdn.com' : 'ei-ph.t8cdn.com';
+    const seg = id === 'youporn' ? 'watch' : 'porn-video';
+    const list = p._parseList('<div data-testid="video-box">'
+      + `<a href="/${seg}/123456/" aria-label="Judul ${id}">`
+      + `<img src="" data-src="" srcset="https://${host}/videos/1/small.jpg 160w, `
+      + `https://${host}/videos/1/big.jpg 320w" alt="Judul ${id}"></a></div>`
+      + '<div data-testid="video-box">'
+      + `<a href="/${seg}/234567/" aria-label="Judul2 ${id}">`
+      + `<img data-original="https://${host}/videos/2/original.jpg" `
+      + `alt="Judul2 ${id}"></a></div>`);
+    assert.equal(list.length, 2, id);
+    assert.match(list[0].poster, /big\.jpg/, `${id} srcset terbesar`);
+    assert.match(list[1].poster, /original\.jpg/, `${id} data-original`);
+  }
+  // Katalog mayoritas poster kosong tidak boleh di-cache/no-store.
+  assert.match(server, /posterKosong/);
+  assert.match(server, /mayoritas poster kosong/);
 });
 
 test('log thumbnail: ringkasan provider/host + batch klien', async (t) => {
