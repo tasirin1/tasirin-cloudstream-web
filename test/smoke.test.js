@@ -350,6 +350,13 @@ test('sumber: tidak ada pilihan langsung, semua proksi', () => {
   assert.match(app, /via: 'proksi', proxyPending: true/);
   const server = fs.readFileSync('server.js', 'utf8');
   assert.match(server, /directUrl: '',/);
+  // Regresi XVideos: sumber server wajib origin 'server' + ext,
+  // klien tidak register ulang URL proksi relatif (400 host kosong).
+  assert.match(server, /origin: 'server',/);
+  assert.match(app, /startsWith\('\/api\/stream\/'\)/);
+  assert.match(app, /s\.origin === 'browser' && extOf\(s\) === 'mp4'/);
+  assert.match(server, /posterFailUntil/);
+  assert.match(server, /referer = 'https:\/\/www\.xvideos\.com\/'/);
 });
 
 test('semua proksi: poster, sync, dan pustaka pemutar lokal', () => {
@@ -431,7 +438,7 @@ test('player ala YouTube full-bleed tanpa bezel', () => {
 
 test('mp4 browser yang pasti 428 disembunyikan', () => {
   const app = require('fs').readFileSync('public/app.js', 'utf8');
-  assert.match(app, /s\.origin !== 'server' && extOf\(s\) === 'mp4'/);
+  assert.match(app, /s\.origin === 'browser' && extOf\(s\) === 'mp4'/);
   assert.match(app, /ditolak CDN lewat proksi \(428\)/);
 });
 

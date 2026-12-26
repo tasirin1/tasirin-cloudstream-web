@@ -826,6 +826,7 @@ function createAppServer(options = {}) {
   // tidak bisa mengirim header). Hanya gambar, maks 5 MB.
   const posterCache = new Map();
   const posterInFlight = new Map();
+  const posterFailUntil = new Map();
   let posterCacheBytes = 0;
   let activePosters = 0;
   const POSTER_MAX_BYTES = 3 * 1024 * 1024;
@@ -854,20 +855,35 @@ function createAppServer(options = {}) {
     clampPosterBytes('store');
   }
   async function fetchPoster(url) {
+    // CDN poster (mis. xvideos-cdn) menolak UA telanjang/tanpa
+    // Referer dari IP datacenter: kirim UA browser penuh + Referer
+    // situs asalnya khusus host XVideos.
+    const host = hostOf(url);
+    const headers = {
+      'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
+        '(KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+      accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif',
+    };
+    if (host === 'xvideos.com' || host.endsWith('.xvideos.com') ||
+        host === 'xvideos-cdn.com' || host.endsWith('.xvideos-cdn.com')) {
+      headers.referer = 'https://www.xvideos.com/';
+    }
     // Upstream poster sesekali gagal sesaat: coba dua kali.
     let upstream = null;
+    let failStatus = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        ({ res: upstream } = await fetchPublic(url, {
-          headers: { 'user-agent': 'Mozilla/5.0',
-            accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
-        }));
+        ({ res: upstream } = await fetchPublic(url, { headers }));
         if (upstream.ok) break;
+        failStatus = upstream.status;
         if (upstream.body) upstream.body.cancel().catch(() => {});
         upstream = null;
       } catch { upstream = null; }
     }
-    if (!upstream) return null;
+    if (!upstream) {
+      logEvent('poster-fail', { host, status: failStatus });
+      return null;
+    }
     const type = (upstream.headers.get('content-type') || '')
       .split(';')[0].trim().toLowerCase();
     const declared = Number(upstream.headers.get('content-length')) || 0;
@@ -912,6 +928,11 @@ function createAppServer(options = {}) {
           isPrivateHost(hostOf(url))) {
         return res.status(400).json({ error: 'poster tidak valid' });
       }
+      // Negative-cache singkat: poster yang baru gagal tidak
+      // ditembak ulang beruntun oleh retry klien/grid berikutnya.
+      if ((posterFailUntil.get(url) || 0) > Date.now() && !cachedPoster) {
+        return res.status(502).json({ error: 'poster gagal' });
+      }
       // Dedupe in-flight: permintaan kembar berbagi satu fetch,
       // penunggu per URL dibatasi supaya koneksi tidak menumpuk.
       let entry = posterInFlight.get(url);
@@ -945,8 +966,11 @@ function createAppServer(options = {}) {
       const fresh = await entry.promise;
       const serve = fresh || posterCache.get(url) || cachedPoster;
       if (!serve) {
+        if (posterFailUntil.size > 1000) posterFailUntil.clear();
+        posterFailUntil.set(url, Date.now() + 30000);
         return res.status(502).json({ error: 'poster gagal' });
       }
+      posterFailUntil.delete(url);
       res.set('content-type', serve.type);
       // Poster basi jangan dikunci browser 24 jam: upstream pulih,
       // permintaan berikut harus mengambil yang segar.
@@ -1002,6 +1026,12 @@ function createAppServer(options = {}) {
           quality: Math.max(0, parseInt(s.quality, 10) || 0),
           codec: s.codec,
           via: cleanText(s.via, 30) || 'mobile',
+          // Sumber rute ini sudah terdaftar di proksi server (url
+          // /api/stream/...): klien jangan mendaftarkannya lagi ke
+          // register-source (URL relatif -> host kosong -> 400).
+          origin: 'server',
+          ext: cleanText(s.ext || new URL(s.url).pathname
+            .split('.').pop(), 10).toLowerCase(),
           kind,
           // Semua lewat proksi server; directUrl tidak lagi dikirim.
           url: registerStream(s.url, s.headers),

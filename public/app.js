@@ -1171,9 +1171,13 @@ async function openDetail(item) {
       // Semua sumber lewat proksi server (keputusan Sayang): tidak ada
       // pilihan langsung, CDN melihat IP server yang sama buat semua
       // penonton. Sumber browser didaftarkan ke proksi saat diklik.
-      data.sources = data.sources.map((s) => s.origin === 'server'
-        ? { ...s, via: 'proksi' }
-        : { ...s, via: 'proksi', proxyPending: true });
+      // Sumber server (origin 'server' atau URL proksi relatif
+      // /api/stream/...) sudah terdaftar: jangan register ulang.
+      // Hanya sumber browser ber-URL absolut yang proxyPending.
+      data.sources = data.sources.map((s) => (
+        s.origin === 'server' || String(s.url || '').startsWith('/api/stream/')
+          ? { ...s, origin: 'server', via: 'proksi' }
+          : { ...s, via: 'proksi', proxyPending: true }));
       const extOf = (s) => String(s.ext || s.kind ||
         String(s.url || '').toLowerCase().split('?')[0].split('.').pop())
         .toLowerCase().replace(/^\./, '');
@@ -1188,7 +1192,7 @@ async function openDetail(item) {
       // ada DASH, supaya tidak ada klik yang pasti gagal.
       const beforeMp4 = data.sources.length;
       data.sources = data.sources.filter((s) =>
-        !(s.origin !== 'server' && extOf(s) === 'mp4'));
+        !(s.origin === 'browser' && extOf(s) === 'mp4'));
       if (!data.sources.length && beforeMp4) {
         sourceBox.innerHTML = '<p class="error">Episode ini cuma punya ' +
           'sumber mp4 yang ditolak CDN lewat proksi (428). ' +
@@ -1221,7 +1225,8 @@ async function openDetail(item) {
         const seq = ++applySeq;
         if (attemptCleanup) attemptCleanup();
         let source = data.sources[index];
-        if (source && source.proxyPending) {
+        if (source && source.proxyPending &&
+            /^https?:\/\//i.test(source.url || '')) {
           // Daftarkan URL browser ke proksi server (signCookie ikut).
           try {
             const data2 = await fetch('/api/movie/register-source', {
