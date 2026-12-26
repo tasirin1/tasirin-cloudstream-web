@@ -232,7 +232,8 @@ test('sumber manual dan cooldown 429 terkunci', () => {
 
 test('registry provider: MovieBox terdaftar dengan antarmuka CloudStream', () => {
   const providers = require('../providers');
-  assert.deepEqual(providers.list().map((p) => p.id), ['moviebox', 'xvideos']);
+  assert.deepEqual(providers.list().map((p) => p.id),
+    ['moviebox', 'xvideos', 'xnxx', 'pornhub']);
   const provider = providers.get('moviebox');
   for (const fn of ['sections', 'home', 'search', 'detail', 'loadLinks']) {
     assert.equal(typeof provider[fn], 'function', fn);
@@ -356,7 +357,7 @@ test('sumber: tidak ada pilihan langsung, semua proksi', () => {
   assert.match(app, /startsWith\('\/api\/stream\/'\)/);
   assert.match(app, /s\.origin === 'browser' && extOf\(s\) === 'mp4'/);
   assert.match(server, /posterFailUntil/);
-  assert.match(server, /referer = 'https:\/\/www\.xvideos\.com\/'/);
+  assert.match(server, /headers\.referer = `https:\/\/www\.\$\{site\}\.com\/`/);
 });
 
 test('semua proksi: poster, sync, dan pustaka pemutar lokal', () => {
@@ -498,8 +499,9 @@ test('katalog xvideos thumbnail 16:9 ala YouTube, lain tetap poster', () => {
   const app = fs.readFileSync('public/app.js', 'utf8');
   const css = fs.readFileSync('public/style.css', 'utf8');
   // Grid lebar hanya saat provider xvideos, kartu thumb hanya item xvideos.
-  assert.match(app, /classList\.toggle\('thumb-grid',\s*\(browseMode\.providerId \|\| activeProviderId\) === 'xvideos'\)/);
-  assert.match(app, /const isThumb = item\.provider === 'xvideos'/);
+  assert.match(app, /THUMB_PROVIDERS = new Set\(\['xvideos', 'xnxx', 'pornhub'\]\)/);
+  assert.match(app, /classList\.toggle\('thumb-grid',\s*THUMB_PROVIDERS\.has\(browseMode\.providerId \|\| activeProviderId\)\)/);
+  assert.match(app, /const isThumb = THUMB_PROVIDERS\.has\(item\.provider\)/);
   assert.match(app, /thumb-duration/);
   assert.match(css, /#movie-grid\.thumb-grid\{grid-template-columns:repeat\(1,minmax\(0,1fr\)\)!important/);
   assert.match(css, /\.thumb-card img\{[^}]*aspect-ratio:16\/9;object-fit:cover/);
@@ -515,7 +517,7 @@ test('xvideos klik thumbnail langsung putar, resolusi menu gear di dalam player'
   // Hanya kartu thumbnail XVideos yang direct; provider lain detail dulu.
   assert.match(app, /openDetail\(marked, isThumb\)/);
   assert.match(app, /async function openDetail\(item, directPlay = false\)/);
-  assert.match(app, /const direct = directPlay && providerId === 'xvideos'/);
+  assert.match(app, /const direct = directPlay && THUMB_PROVIDERS\.has\(providerId\)/);
   // Direct tetap di katalog + player tampil, tanpa halaman detail.
   assert.match(app, /if \(direct\) \{\s*\/\/ Tetap di katalog/);
   assert.match(app, /showView\('browse'\);\s*\$\('player-box'\)\.classList\.remove\('hidden'\)/);
@@ -591,4 +593,46 @@ test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () 
   assert.match(app, /savedBrowseCategory\(providerId, false\)/);
   assert.match(app, /data\.sections\[chosen\]\.key/);
   assert.match(app, /Math\.max\(0, data\.sections\.findIndex/);
+});
+
+test('provider xnxx+pornhub: 18+, trending awal, parser katalog/sumber', async () => {
+  const providers = require('../providers');
+  for (const id of ['xnxx', 'pornhub']) {
+    const p = providers.get(id);
+    assert.equal(p.adult, true);
+    const sections = await p.sections();
+    assert.equal(sections[0].key, 'trending');
+    for (const s of sections) assert.match(s.name, /18\+/);
+  }
+  const xn = providers.get('xnxx');
+  const items = xn._parseList('<div class="thumb-block">'
+    + '<a href="/video-abc123/judul_video">'
+    + '<img data-src="https://thumb-cdn77.xnxx-cdn.com/x/1/xn_1_t.jpg"></a>'
+    + '<p class="title"><a title="Judul">Judul</a></p>'
+    + '<span class="duration">6 min</span></div>');
+  assert.equal(items[0].detailPath, 'abc123~judul_video');
+  assert.equal(items[0].adult, true);
+  const xs = xn._parseSources(
+    "html5player.setVideoHLS('https://hls-cdn77.xnxx-cdn.com/a/hls.m3u8')"
+    + "html5player.setVideoUrlHigh('https://mp4-cdn77.xnxx-cdn.com/a.mp4')");
+  assert.equal(xs.length, 2);
+  assert.equal(xn._sectionPath('trending', 1), '/best');
+  const ph = providers.get('pornhub');
+  const pitems = ph._parseList('<li class="pcVideoListItem" '
+    + 'data-video-vkey="abc123"><a href="/view_video.php?viewkey=abc123" '
+    + 'title="Judul PH" class="linkVideoThumb">'
+    + '<img data-image="https://pix.phncdn.com/x.jpg"></a>'
+    + '<var class="duration">6:00</var></li>');
+  assert.equal(pitems[0].detailPath, 'abc123');
+  assert.equal(pitems[0].adult, true);
+  const ps = ph._parseSources('"mediaDefinitions":[{"format":"hls",'
+    + '"quality":"720","videoUrl":"https:\\/\\/ev-h.phncdn.com\\/a\\/master.m3u8"}]');
+  assert.equal(ps.length, 1);
+  assert.equal(ps[0].quality, 720);
+  assert.match(ps[0].url, /^https:\/\/ev-h\.phncdn\.com\//);
+  assert.equal(ph._sectionPath('trending', 1), '/video?o=mv&page=1');
+  const server = require('fs').readFileSync('server.js', 'utf8');
+  for (const h of ['xnxx-cdn.com', 'phncdn.com', 'pornhub.com']) {
+    assert.ok(server.includes(h), `allowlist ${h} hilang`);
+  }
 });

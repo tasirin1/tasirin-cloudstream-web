@@ -33,6 +33,8 @@ function register(provider) {
 
 register(require('./moviebox'));
 register(require('./xvideos'));
+register(require('./xnxx'));
+register(require('./pornhub'));
 const custom = require('./custom');
 if (custom) register(custom);
 

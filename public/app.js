@@ -942,6 +942,9 @@ async function loadProviders() {
 // memulihkannya (gerbang server adult=1 tetap berlaku).
 let adultMode = localStore.get('adult-mode') === '1';
 if (adultMode) $('toggle-adult').textContent = '🔞 Mode 18+: Nyala';
+// Provider dewasa layout thumbnail lebar 1 kolom + klik langsung
+// putar (sama seperti XVideos).
+const THUMB_PROVIDERS = new Set(['xvideos', 'xnxx', 'pornhub']);
 const ADULT_SECTIONS = [
   ['adult:9', '🔞 Midnight'], ['hentai', '🔞 Hentai'], ['adult', '🔞 Adult'], ['erotic', '🔞 Erotic'],
   ['jav', '🔞 JAV'], ['ecchi', '🔞 Ecchi'], ['porn', '🔞 Porn'],
@@ -1110,7 +1113,7 @@ async function loadBrowse(append, manual = false) {
   $('browse-error').textContent = '';
   // XVideos thumbnail lebar ala YouTube, provider lain poster tegak.
   $('movie-grid').classList.toggle('thumb-grid',
-    (browseMode.providerId || activeProviderId) === 'xvideos');
+    THUMB_PROVIDERS.has(browseMode.providerId || activeProviderId));
   if (!append) { clearObserved($('movie-grid')); $('movie-grid').innerHTML = '<p class="muted loading"><span class="spinner"></span>Memuat film...</p>'; }
   const page = append ? browseMode.page + 1 : browseMode.page;
   const api = providerApi(browseMode.providerId || activeProviderId);
@@ -1147,7 +1150,7 @@ async function loadBrowse(append, manual = false) {
     if (!append) clearObserved($('movie-grid'));
     if (!(Array.isArray(data.items) && data.items.length) && !append) {
       $('movie-grid').innerHTML = browseMode.adult &&
-          !['moviebox', 'xvideos'].includes(browseMode.providerId || activeProviderId)
+          !['moviebox', ...THUMB_PROVIDERS].includes(browseMode.providerId || activeProviderId)
         ? '<p class="muted">Mode 18+ provider ini tidak menyediakan ' +
           'katalog dewasa. Ganti sumber ke MovieBox di sidebar.</p>'
         : '<p class="muted">Nggak ada film di sini.</p>';
@@ -1170,7 +1173,7 @@ async function loadBrowse(append, manual = false) {
     if (append) browseHasMore = false; // auto berhenti, tombol buat coba lagi
     if (!append) clearObserved($('movie-grid'));
     $('browse-error').textContent = browseMode.adult &&
-        !['moviebox', 'xvideos'].includes(browseMode.providerId || activeProviderId)
+        !['moviebox', ...THUMB_PROVIDERS].includes(browseMode.providerId || activeProviderId)
       ? `Mode 18+ provider ${browseMode.providerId || activeProviderId} ` +
         `tidak menyediakan katalog dewasa (${err.message}). ` +
         'Ganti sumber ke MovieBox di sidebar buat Mode 18+.'
@@ -1191,7 +1194,7 @@ function movieCard(item, adult = false) {
   const card = document.createElement('button');
   card.type = 'button';
   // XVideos: thumbnail 16:9 di atas, judul di bawah (ala YouTube).
-  const isThumb = item.provider === 'xvideos';
+  const isThumb = THUMB_PROVIDERS.has(item.provider);
   card.className = isThumb ? 'movie-card thumb-card' : 'movie-card';
   const img = document.createElement('img');
   img.alt = '';
@@ -1232,7 +1235,7 @@ async function openDetail(item, directPlay = false) {
   const providerId = item.provider || activeProviderId;
   // XVideos: klik thumbnail langsung putar, tanpa halaman detail/
   // pilih sumber dulu. Provider lain alurnya tidak berubah.
-  const direct = directPlay && providerId === 'xvideos';
+  const direct = directPlay && THUMB_PROVIDERS.has(providerId);
   const isAdult = Boolean(item.adult || adultMode);
   if (direct && !amHost && hostId && hostId !== myId) {
     $('now-playing').textContent =

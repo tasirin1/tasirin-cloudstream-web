@@ -807,7 +807,8 @@ function createAppServer(options = {}) {
     'hakunaymatata.com', 'aoneroom.com', 'inmoviebox.com',
     'pixeldrain.com', 'r2.cloudflarestorage.com',
     'googlevideo.com', 'blogger.googleusercontent.com',
-    'xvideos-cdn.com', 'xvideos.com',
+    'xvideos-cdn.com', 'xvideos.com', 'xnxx-cdn.com', 'xnxx.com',
+    'phncdn.com', 'pornhub.com',
     ...(process.env.CUSTOM_PROVIDER_URL
       ? [hostOf(process.env.CUSTOM_PROVIDER_URL)] : []),
     ...String(process.env.PROXY_ALLOWED_HOSTS || '').split(',')
@@ -864,9 +865,13 @@ function createAppServer(options = {}) {
         '(KHTML, like Gecko) Chrome/126.0 Safari/537.36',
       accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif',
     };
-    if (host === 'xvideos.com' || host.endsWith('.xvideos.com') ||
-        host === 'xvideos-cdn.com' || host.endsWith('.xvideos-cdn.com')) {
-      headers.referer = 'https://www.xvideos.com/';
+    for (const site of ['xvideos', 'xnxx', 'pornhub']) {
+      if (host === `${site}.com` || host.endsWith(`.${site}.com`) ||
+          host === `${site}-cdn.com` || host.endsWith(`.${site}-cdn.com`) ||
+          (site === 'pornhub' && (host === 'phncdn.com' ||
+            host.endsWith('.phncdn.com')))) {
+        headers.referer = `https://www.${site}.com/`;
+      }
     }
     // Upstream poster sesekali gagal sesaat: coba dua kali.
     let upstream = null;
