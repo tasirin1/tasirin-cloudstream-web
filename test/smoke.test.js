@@ -466,6 +466,13 @@ test('player ala YouTube full-bleed tanpa bezel', () => {
   assert.match(app, /\$\('player-wrap'\)\.addEventListener\('contextmenu', \(e\) => e\.preventDefault\(\)\)/);
   assert.match(css, /\.player-wrap,\.player-wrap \*\{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none\}/);
   assert.doesNotMatch(css, /body[^}]*user-select:none/);
+  // Fullscreen otomatis landscape: lock sesudah masuk fullscreen,
+  // unlock sesudah keluar, penolakan lock ditelan diam-diam.
+  assert.match(app, /orientation\.lock\('landscape'\)/);
+  assert.match(app, /result\.catch\(\(\) => \{\}\)/);
+  assert.match(app, /screen\.orientation\.unlock\(\)/);
+  assert.match(app, /addEventListener\('fullscreenchange'/);
+  assert.match(app, /if \(document\.fullscreenElement\) lockLandscape\(\);\s*else unlockOrientation\(\);/);
 });
 
 test('mp4 browser yang pasti 428 disembunyikan', () => {

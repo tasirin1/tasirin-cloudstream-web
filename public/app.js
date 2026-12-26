@@ -2190,10 +2190,40 @@ if (!noAuto && $('name-input').value.trim() &&
   joinRoom();
 }
 
-$('fullscreen').addEventListener('click', () => {
-  const wrap = document.querySelector('.player-wrap');
-  if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
+// Fullscreen wajib landscape di HP: kunci orientasi sesudah masuk
+// fullscreen (syarat API-nya), lepas lagi sesudah keluar. Browser
+// yang menolak/tidak mendukung lock (mis. iOS/desktop) diam saja,
+// tidak boleh jadi error yang mengganggu pemutaran.
+function lockLandscape() {
+  try {
+    const orientation = screen.orientation;
+    if (orientation && typeof orientation.lock === 'function') {
+      const result = orientation.lock('landscape');
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    }
+  } catch { /* orientasi tidak bisa dikunci di browser ini */ }
+}
+function unlockOrientation() {
+  try {
+    if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+      screen.orientation.unlock();
+    }
+  } catch { /* abaikan */ }
+}
+async function enterPlayerFullscreen() {
+  const wrap = $('player-wrap');
+  if (wrap.requestFullscreen) {
+    try { await wrap.requestFullscreen(); } catch { return; }
+    lockLandscape();
+  } else if (player.webkitEnterFullscreen) {
+    player.webkitEnterFullscreen();
+  }
+}
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) lockLandscape();
+  else unlockOrientation();
 });
+$('fullscreen').addEventListener('click', enterPlayerFullscreen);
 
 // ===== Player buatan sendiri (kontrol overlay, bukan bawaan browser) =====
 // Mesin decode tetap browser + hls.js/dash.js lokal; yang buatan sendiri
@@ -2440,10 +2470,8 @@ $('player-quality').addEventListener('click', (e) => {
 });
 $('player-quality-menu').addEventListener('click', (e) => e.stopPropagation());
 $('player-full').addEventListener('click', () => {
-  const wrap = $('player-wrap');
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
-  else if (player.webkitEnterFullscreen) player.webkitEnterFullscreen();
+  else enterPlayerFullscreen();
 });
 for (const event of ['play', 'pause', 'ended', 'loadedmetadata',
   'durationchange', 'volumechange']) {
