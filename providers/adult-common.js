@@ -144,10 +144,12 @@ function parseMediaDefinitions(html, base = '') {
     .filter((m) => /[[,{}]/.test(text.slice(0, m.index).trimEnd().slice(-1) || '['))
     .map((m) => m.index);
   const windows = [];
+  let si = 0;
   for (const m of text.matchAll(/"videoUrl"\s*:\s*"[^"]+"/g)) {
-    const start = [...starts].reverse().find((x) => x <= m.index &&
-      m.index - x < 1000);
-    const next = starts.find((x) => x > m.index);
+    while (si + 1 < starts.length && starts[si + 1] <= m.index) si++;
+    const cand = starts.length && starts[si] <= m.index ? starts[si] : undefined;
+    const start = cand !== undefined && m.index - cand < 1000 ? cand : undefined;
+    const next = starts[si + (cand === undefined ? 0 : 1)];
     windows.push(text.slice(start === undefined ? Math.max(0, m.index - 400) : start,
       Math.min(next === undefined ? text.length : next, m.index + 600)));
   }

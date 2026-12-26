@@ -581,7 +581,7 @@ function allowedContent(item, strictWestern = false, adult = false, allowIndia =
   if (!title || (!adult && item.isPornographic)) return false;
   const country = textOf(item.countryName).trim().toLowerCase();
   const hay = `${title} ${country} ${textOf(item.genre)}`.toLowerCase();
-  if (!adult && (['porn', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w)) || /\bxxx\b/.test(hay))) return false;
+  if (!adult && (['porn', 'erotic', 'adult film', 'hentai'].some((w) => hay.includes(w)) || /\bxxx\b/.test(hay) || /\badult\b/.test(textOf(item.genre).toLowerCase()) || /\b18\+\b/.test(hay))) return false;
   const indiaJunk = ['india', 'pakistan', 'bangladesh', 'nepal', 'sri lanka', 'bollywood',
     'hindi', 'tamil', 'telugu', 'malayalam', 'kannada', 'punjabi', 'bhojpuri', 'marathi', 'gujarati'];
   if (!adult && !allowIndia && indiaJunk.some((w) => hay.includes(w))) return false;
@@ -610,7 +610,7 @@ function toItem(item, { filterContent = true, strictWestern = false, adult = fal
     // Detail API mobile dikunci subjectId; slug asli baru diketahui dari
     // detailUrl sesudah detail dimuat, jadi kunci item = id.
     detailPath: String(item.detailPath || slugOf(item.detailUrl) || item.subjectId),
-    adult: Boolean(adult || item.isPornographic), provider: 'moviebox',
+    adult: Boolean(adult || item.isPornographic || /\badult\b/i.test(textOf(item.genre)) || /\b18\+\b/.test(title)), provider: 'moviebox',
   };
 }
 
@@ -669,7 +669,7 @@ async function h5Request(path, { method = 'GET', body = null, refererPath = '' }
     if (xUser && (H5_HOSTS.has(finalHost) || finalHost.endsWith('.aoneroom.com'))) {
       try {
         const token = JSON.parse(xUser).token;
-        if (typeof token === 'string' && token && token.length <= 4096) h5Bearer = token;
+        if (typeof token === 'string' && token && token.length <= 4096 && !/[\s\r\n]/.test(token)) h5Bearer = token;
       } catch {}
     }
     const root = await readJsonCapped(response);
@@ -969,7 +969,7 @@ async function detailInner(detailPath) {
 }
 
 function isPlayableUrl(url) {
-  if (!/^https?:\/\//.test(url || '')) return false;
+  if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return false;
   const u = url.toLowerCase();
   return !u.includes('deprecation') && !u.includes('placeholder') &&
     !u.includes('anti_piracy') && !u.includes('antipiracy') && !u.includes('/ad/') &&
@@ -1075,8 +1075,14 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   // Gerbang konsisten dengan detail: judul yang diketahui dewasa
   // (isPornographic) tidak boleh keluar lewat /sources tanpa
   // adult=1, dan flag-nya diteruskan ke meta stream server.
+  const detailKnown = Boolean(h5 || (info && (info.title || info.name || info.subjectId)));
   const knownAdult = Boolean((h5 && h5.adult) ||
-    (info && info.isPornographic));
+    (info && info.isPornographic) ||
+    /\badult\b/i.test(textOf(info && info.genre)) ||
+    /\b18\+\b/.test(textOf(info && (info.title || info.name))));
+  // Fail-closed: detail gagal total = status dewasa tak diketahui,
+  // jangan keluarkan sumber di mode normal.
+  if (!detailKnown && !adultAllowed) throw new Error('status konten tidak diketahui');
   if (knownAdult && !adultAllowed) {
     throw new Error('sumber 18+ hanya di Mode 18+');
   }
@@ -1156,8 +1162,8 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
       const play = await dataOf(
         `/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${encodeURIComponent(dub.id)}&se=${s}&ep=${e}`
       ).catch(() => null);
-      const streams = (play && play.streams) ||
-        (play && play.data && play.data.streams) || [];
+      const streams = Array.isArray(play && play.streams) ? play.streams
+        : Array.isArray(play && play.data && play.data.streams) ? play.data.streams : [];
       let found = 0;
       for (const stream of streams.filter(Boolean)) {
         const quality = parseInt(String(stream.resolutions || '').split(',')[0], 10) || 0;
@@ -1208,7 +1214,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
       if (!slug) continue;
       for (const signType of [1, 0]) {
         const data = await h5Request(`/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}&streamSignType=${signType}&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`, { refererPath: `movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&lang=id` }).catch(() => null);
-        const streams = (data && data.streams) || [];
+        const streams = Array.isArray(data && data.streams) ? data.streams : [];
         for (const stream of streams.filter(Boolean)) {
           const qualities = String(stream.resolutions || '').split(',').map((q) => parseInt(q, 10)).filter((q) => q > 0);
           for (const quality of qualities.length ? qualities : [0]) add(stream.url, quality, dub.label, stream.codecName, { Referer: 'https://movie-box.co/' }, 'H5');

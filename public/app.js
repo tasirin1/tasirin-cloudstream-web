@@ -122,7 +122,8 @@ function posterFetchQueued(url) {
         });
     };
     if (posterActive < POSTER_PENDING_MAX) run();
-    else posterQueue.push(run);
+    else if (posterQueue.length < 240) posterQueue.push(run);
+    else reject(new Error('antrean poster penuh'));
   });
 }
 function prunePosterCache() {
@@ -255,10 +256,10 @@ function setPoster(img, url, eager = false, provider = '') {
   if (isPrivateUrl(url)) { markThumb(img, 'fail'); return; }
   try {
     const parsed = new URL(url, location.origin);
-    if (parsed.origin === location.origin) {
+    if (parsed.origin === location.origin && !parsed.pathname.startsWith('//')) {
       img.onload = () => markThumb(img, 'ok');
       img.onerror = () => markThumb(img, 'fail');
-      img.src = parsed.pathname;
+      img.src = parsed.pathname + parsed.search;
       return;
     }
   } catch { markThumb(img, 'fail'); return; }
@@ -472,7 +473,7 @@ function joinRoom() {
     return;
   }
   $('login-error').textContent = '';
-  safeStorage.remove('csweb-no-auto');
+  safeStorage.remove('csweb-no-auto'); localStore.remove('csweb-no-auto');
   localStore.set('csweb-name', myName); localStore.set('csweb-room', roomCode);
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -480,7 +481,7 @@ function joinRoom() {
   const socket = new WebSocket(`${proto}//${location.host}/ws`);
   ws = socket;
   socket.addEventListener('open', () => {
-    socket.send(JSON.stringify({ type: 'join', name: myName, room: roomCode }));
+    socket.send(JSON.stringify({ type: 'join', name: myName, room: roomCode, adultMode: typeof adultMode !== 'undefined' && adultMode }));
   });
   socket.addEventListener('message', (event) => {
     if (socket !== ws) return;
@@ -574,7 +575,7 @@ function joinRoom() {
 }
 
 $('leave-room').addEventListener('click', () => {
-  safeStorage.set('csweb-no-auto', '1');
+  localStore.set('csweb-no-auto', '1'); safeStorage.set('csweb-no-auto', '1');
   location.href = location.pathname;
 });
 $('copy-invite').addEventListener('click', async () => {
@@ -903,7 +904,8 @@ function applyRemoteCaption(state) {
 async function applyState(state, action = '') {
   if (!state) return;
   if (!state.url) {
-    // Host berhenti/gagal: penonton ikut berhenti, tidak drift.
+    cancelAutoNext(true); sourcesSeq++; detailSeq++;
+    const ss=$('subtitle-select'); if(ss){ss.innerHTML='';}
     applySeq++;
     if (attemptCleanup) attemptCleanup();
     stopEngines();
@@ -926,7 +928,9 @@ async function applyState(state, action = '') {
     $('player-box').classList.add('hidden');
     return;
   }
-  if (state.meta && state.meta.adult && !adultMode) {
+  if ((state.meta && state.meta.adult && !adultMode) ||
+      (!state.url && state.title === '[18+]')) {
+    cancelAutoNext(true); sourcesSeq++; detailSeq++;
     // Host memutar 18+, penonton mode normal tidak ikut memuatnya,
     // dan attempt lokal lama tidak boleh merebut room sesudahnya.
     applySeq++;
@@ -973,6 +977,7 @@ async function applyState(state, action = '') {
   // dipromosikan jadi host film ini, heartbeat harus jalan.
   amHost = Boolean(hostId && hostId === myId);
   hostSyncedUrl = amHost ? state.url : '';
+  if (!amHost) { cancelAutoNext(true); sourcesSeq++; detailSeq++; }
   lastRemoteCaptionKey = '__init__'; localCaptionOverride = false;
   clearPlayerSources(); // penonton ikut sumber host, bukan tombol lokal lama
   currentAdult = Boolean(state.meta && state.meta.adult);
@@ -1921,6 +1926,7 @@ $('subtitle-select').addEventListener('change', () => {
 });
 $('stop-playing').addEventListener('click', () => {
   cancelAutoNext(true);
+  sourcesSeq++; detailSeq++;
   applySeq++;
   if (attemptCleanup) attemptCleanup();
   if (amHost) sendSync('stop');
@@ -1976,6 +1982,7 @@ $('toggle-adult').addEventListener('click', () => {
   if (!adultMode && !confirm('Mode 18+ berisi film dewasa. Kamu sudah 18 tahun ke atas?')) return;
   adultMode = !adultMode;
   localStore.set('adult-mode', adultMode ? '1' : '0');
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'adult-mode', adultMode }));
   if (!adultMode) {
     sectionsSeq++; invalidateBrowse(); detailSeq++; sourcesSeq++;
     // Hitung mundur auto-next + attempt dewasa yang masih pending
@@ -2049,10 +2056,12 @@ setInterval(() => {
 }, 1000);
 
 // Refresh/deploy ulang: masuk lagi otomatis bila nama dan kode room tersimpan.
-const noAuto = safeStorage.get('csweb-no-auto');
-if (noAuto) safeStorage.remove('csweb-no-auto');
+const noAuto = safeStorage.get('csweb-no-auto') || localStore.get('csweb-no-auto');
+const inviteRoom = params.get('room');
+const savedRoom = localStore.get('csweb-room') || '';
 if (!noAuto && $('name-input').value.trim() &&
-    $('room-input').value.trim().length >= 4) {
+    $('room-input').value.trim().length >= 4 &&
+    (!inviteRoom || inviteRoom.toUpperCase() === savedRoom.toUpperCase())) {
   joinRoom();
 }
 
