@@ -402,6 +402,62 @@ function posterProviderOf(host) {
   return 'lainnya';
 }
 
+function rewriteDashManifest(text, base) {
+  // Scanner linear per tag: regex [^>]* kuadratik pada manifest
+  // berisi ribuan '<Location ' tanpa '>'. CDATA/entity/backslash
+  // dinetralkan: isi BaseURL/Location dibuang, atribut absolut
+  // dipotong jadi nama berkas di proksi.
+  let out = ''; let i = 0;
+  const src = String(text || '');
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt < 0) { out += src.slice(i); break; }
+    out += src.slice(i, lt);
+    if (src.startsWith('<![CDATA[', lt)) {
+      const end = src.indexOf(']]>', lt);
+      i = end < 0 ? src.length : end + 3; continue;
+    }
+    const gt = src.indexOf('>', lt);
+    if (gt < 0) break; // tag tak tertutup: buang sisa
+    let tag = src.slice(lt, gt + 1);
+    const nameM = /^<\/?\s*([A-Za-z][\w:-]*)/.exec(tag);
+    const name = nameM ? nameM[1].toLowerCase() : '';
+    const closing = /^<\//.test(tag);
+    if (name === 'location' || name === 'utctiming') {
+      if (!closing && !/\/>$/.test(tag)) {
+        const close = src.toLowerCase().indexOf(`</${name}`, gt);
+        const closeGt = close < 0 ? -1 : src.indexOf('>', close);
+        i = closeGt < 0 ? src.length : closeGt + 1;
+      } else i = gt + 1;
+      continue;
+    }
+    if (name === 'baseurl') {
+      if (!closing) {
+        out += `<BaseURL>${base}</BaseURL>`;
+        if (!/\/>$/.test(tag)) {
+          const close = src.toLowerCase().indexOf('</baseurl', gt);
+          const closeGt = close < 0 ? -1 : src.indexOf('>', close);
+          i = closeGt < 0 ? src.length : closeGt + 1;
+        } else i = gt + 1;
+      } else i = gt + 1;
+      continue;
+    }
+    tag = tag.replace(/(media|initialization|sourceURL)\s*=\s*(["'])([^"']{0,600})\2/g,
+      (m, attr, q, val) => {
+        const dec = val.replace(/&#x([0-9a-f]+);/gi, (x,h)=>String.fromCharCode(parseInt(h,16)))
+          .replace(/&#(\d+);/g, (x,d)=>String.fromCharCode(Number(d)))
+          .replace(/&amp;/g,'&').replace(/\\/g,'/');
+        if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(dec) || dec.startsWith('/')) {
+          const file = dec.split('/').filter(Boolean).pop() || '';
+          return `${attr}=${q}${base}${file}${q}`;
+        }
+        return m;
+      });
+    out += tag; i = gt + 1;
+  }
+  if (!/<BaseURL>/.test(out)) out = out.replace(/(<MPD\b[^>]{0,500}>)/, `$1<BaseURL>${base}</BaseURL>`);
+  return out;
+}
 function createAppServer(options = {}) {
   const repos = options.repos || parseRepos(process.env.EXTENSION_REPOS);
   const fetchFn = options.fetchFn || fetch;
@@ -419,7 +475,7 @@ function createAppServer(options = {}) {
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:",
         "media-src 'self' blob:",
-        "connect-src 'self' ws: wss: https: http:",
+        "connect-src 'self' ws: wss:",
         "frame-ancestors 'none'",
       ].join('; ')
     );
@@ -565,7 +621,7 @@ function createAppServer(options = {}) {
       uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
       rooms: rooms.size,
       members: [...rooms.values()].reduce((n, r) => n + r.members.size, 0),
-      warpProxy: Boolean(warpDispatcher),
+      warpProxy: false, // WARP dimatikan: guardedLookup wajib
       lastStream: lastStreams[0] || null, lastStreams, lastSources, lastEvents,
     });
   });
@@ -818,27 +874,39 @@ function createAppServer(options = {}) {
   // supaya home/pagination tidak memukul /sections tiap request
   // dan kegagalannya tidak menggagalkan katalog yang ter-cache.
   const sectionsCache = new Map();
-  async function sectionsOf(provider) {
+  const sectionsInFlight = new Map();
+  async function sectionsOf(provider, ip = '') {
     const hit = sectionsCache.get(provider.id);
     if (hit && hit.expires > Date.now()) return hit.sections;
-    const sections = ((await provider.sections()) || []).slice(0, 50);
-    if (sections.length) {
-      sectionsCache.set(provider.id,
-        { sections, expires: Date.now() + 5 * 60 * 1000 });
-    }
-    return sections;
+    if (sectionsInFlight.has(provider.id)) return sectionsInFlight.get(provider.id);
+    const promise = (async () => {
+      const release = providerGate.acquire(ip);
+      if (!release) return hit ? hit.sections : [];
+      try {
+        const sections = ((await provider.sections()) || []).slice(0, 50);
+        sectionsCache.set(provider.id, { sections,
+          expires: Date.now() + (sections.length ? 5 * 60 * 1000 : 30000) });
+        return sections;
+      } catch {
+        sectionsCache.set(provider.id, { sections: hit ? hit.sections : [],
+          expires: Date.now() + 30000 });
+        return hit ? hit.sections : [];
+      } finally { release(); sectionsInFlight.delete(provider.id); }
+    })();
+    sectionsInFlight.set(provider.id, promise);
+    return promise;
   }
   const sectionAdult = (section) => Boolean(section &&
     (section.adult || /^adult:/i.test(String(section.key || ''))));
   app.get(['/api/movie/sections', '/api/provider/:provider/sections'],
     rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => ({
-      sections: (await sectionsOf(providerOf(req)))
+      sections: (await sectionsOf(providerOf(req), req.ip || ''))
         .filter((section) => req.query.adult === '1' ||
           !sectionAdult(section)),
     })));
   app.get(['/api/movie/home', '/api/provider/:provider/home'], rateLimit('movie', 300), requireRoomToken, movieRoute(async (req) => {
     const provider = providerOf(req);
-    const sections = await sectionsOf(provider).catch(() => []);
+    const sections = await sectionsOf(provider, req.ip || '').catch(() => []);
     const wanted = cleanText(req.query.section, 80);
     const chosen = sections.find((x) => x && x.key === wanted) ||
       sections.find((x) => x && !sectionAdult(x)) || sections[0];
@@ -851,7 +919,7 @@ function createAppServer(options = {}) {
       throw new Error('section 18+ hanya di Mode 18+');
     }
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
-    return cached(`${provider.id}:home:${req.query.adult === '1' ? '18:' : ''}${section}:${page}`, 5 * 60 * 1000, async () => ({
+    return cached(JSON.stringify([provider.id,'home',req.query.adult==='1',section,page]), 5 * 60 * 1000, async () => ({
       items: (await provider.home(section, page) || []).slice(0, 100),
     }), req.ip || '');
   }));
@@ -860,7 +928,7 @@ function createAppServer(options = {}) {
     const q = cleanText(req.query.q, 100);
     const page = Math.min(50, Math.max(1, parseInt(req.query.page, 10) || 1));
     if (!q) return { items: [] };
-    return cached(`${provider.id}:search:${req.query.adult === '1' ? '18:' : ''}${q.toLowerCase()}:${page}`, 5 * 60 * 1000, async () => ({
+    return cached(JSON.stringify([provider.id,'search',req.query.adult==='1',q.toLowerCase(),page]), 5 * 60 * 1000, async () => ({
       items: (await provider.search(q, page, req.query.adult === '1') || []).slice(0, 100),
     }), req.ip || '');
   }));
@@ -868,7 +936,7 @@ function createAppServer(options = {}) {
     const provider = providerOf(req);
     const detailPath = cleanText(req.query.detailPath, 200).replace(/[^A-Za-z0-9._~-]/g, '');
     if (!detailPath) throw new Error('detailPath kosong');
-    return cached(`${provider.id}:detail:${req.query.adult === '1' ? '18:' : ''}${detailPath}`, 10 * 60 * 1000,
+    return cached(JSON.stringify([provider.id,'detail',req.query.adult==='1',detailPath]), 10 * 60 * 1000,
       async () => {
         const detail = await provider.detail(detailPath) || {};
         if (detail.adult && req.query.adult !== '1') {
@@ -915,7 +983,7 @@ function createAppServer(options = {}) {
       return `/api/stream/${existingId}`;
     }
     const id = crypto.randomBytes(12).toString('base64url');
-    streamRegistry.set(id, { url, headers: safeHeaders, key, meta,
+    streamRegistry.set(id, { url, headers: safeHeaders, key, meta, createdAt: Date.now(),
       parentUrl: String(parentUrl || ''),
       expires: Date.now() + 6 * 3600 * 1000, lastUsed: Date.now() });
     streamByKey.set(key, id);
@@ -933,7 +1001,10 @@ function createAppServer(options = {}) {
         for (const [kk, vv] of streamRegistry) {
           if (Date.now() - (vv.lastUsed || 0) > 10 * 60 * 1000) { k = kk; break; }
         }
-        if (!k) break; // semua aktif: jangan usir yang sedang diputar
+        if (!k) {
+          if (streamRegistry.size <= 12000) break;
+          k = streamRegistry.keys().next().value; // cap keras anti memory-DoS
+        }
         const value = streamRegistry.get(k);
         streamRegistry.delete(k);
         if (value && streamByKey.get(value.key) === k) {
@@ -961,6 +1032,7 @@ function createAppServer(options = {}) {
         !/sign|token/i.test(name)));
   }
   async function fetchPublic(url, options) {
+    const deadline = Date.now() + 45000;
     let current = url;
     const redirects = [];
     let headers = { ...(options.headers || {}) };
@@ -972,7 +1044,7 @@ function createAppServer(options = {}) {
       }
       await assertPublicHost(target.hostname);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30000);
+      const timer = setTimeout(() => controller.abort(), Math.max(1000, Math.min(30000, deadline - Date.now())));
       let res;
       try {
         res = await undiciFetch(current, { ...options, headers, redirect: 'manual',
@@ -1205,6 +1277,11 @@ function createAppServer(options = {}) {
       const started = Date.now();
       const url = String(req.query.u || '');
       const host = hostOf(url);
+      const posterProv = posterProviderOf(host);
+      if (posterProv !== 'moviebox' && posterProv !== 'lainnya' &&
+          !/(?:^|;\s*)csweb-adult-mode=1(?:;|$)/.test(String(req.headers.cookie || ''))) {
+        return res.status(403).json({ error: 'poster 18+ hanya di Mode 18+' });
+      }
       const cachedPoster = posterCache.get(url);
       if (cachedPoster && Date.now() - cachedPoster.at < 86400000) {
         notePoster(host, 'cache', { bytes: cachedPoster.buf.length,
@@ -1249,7 +1326,7 @@ function createAppServer(options = {}) {
         return res.status(429).json({ error: 'poster sibuk, tunggu sebentar' });
       }
       if (!entry) {
-        if (activePosters >= 32 || (activePostersByIp.get(req.ip || '') || 0) >= 8) {
+        if (activePosters >= 32 || (activePostersByIp.get(req.ip || '') || 0) >= 12) {
           if (cachedPoster) {
             res.set('content-type', cachedPoster.type);
             res.set('cache-control', 'no-cache');
@@ -1373,7 +1450,7 @@ function createAppServer(options = {}) {
           kind,
           // Semua lewat proksi server; directUrl tidak lagi dikirim.
           url: registerStream(s.url, s.headers, '',
-            { adult: Boolean(resultAdult || adultAllowed),
+            { adult: Boolean(resultAdult || adultAllowed || (posterProviderOf(hostOf(s.url)) !== 'moviebox' && posterProviderOf(hostOf(s.url)) !== 'lainnya')),
               provider: provider.id }),
           directUrl: '',
         };
@@ -1499,7 +1576,7 @@ function createAppServer(options = {}) {
     }
     if (registered && entry && registered.expires > Date.now()) {
       registered.lastUsed = Date.now();
-      registered.expires = Date.now() + 6 * 3600 * 1000;
+      registered.expires = Math.min(Date.now() + 6 * 3600 * 1000, (registered.createdAt || Date.now()) + 24 * 3600 * 1000);
       streamRegistry.delete(req.params.id);
       streamRegistry.set(req.params.id, registered);
     }
@@ -1650,19 +1727,7 @@ function createAppServer(options = {}) {
       // Arahkan segmen relatif ke proksi ini; template absolut dipotong
       // jadi nama berkasnya saja supaya $Number$ tetap bekerja.
       const base = `/api/stream/${req.params.id}/`;
-      let rewritten = text
-        .replace(/<Location\b[^>]*>[^<]*<\/Location>/g, '')
-        .replace(/<UTCTiming\b[^>]*\/>/g, '')
-        .replace(/<UTCTiming\b[^>]*>[^<]*<\/UTCTiming>/g, '')
-        .replace(/<BaseURL\b[^>]*>[^<]*<\/BaseURL>/g, `<BaseURL>${base}</BaseURL>`)
-        .replace(/<BaseURL\b[^>]*\/>/g, `<BaseURL>${base}</BaseURL>`)
-        .replace(/(media|initialization|sourceURL)\s*=\s*(["'])https?:\/\/[^"']*\/([^"'/]+)\2/g,
-          (m, attr, q, file) => `${attr}=${q}${base}${file}${q}`)
-        .replace(/(media|initialization|sourceURL)\s*=\s*(["'])\/\/[^"']*\/([^"'/]+)\2/g,
-          (m, attr, q, file) => `${attr}=${q}${base}${file}${q}`);
-      if (!/<BaseURL>/.test(rewritten)) {
-        rewritten = rewritten.replace(/(<MPD[^>]*>)/, `$1<BaseURL>${base}</BaseURL>`);
-      }
+      const rewritten = rewriteDashManifest(text, base);
       logEvent('dash-manifest', { host: hostOf(entry.url), bytes: text.length });
       res.status(200);
       res.setHeader('Content-Type', 'application/dash+xml');
@@ -1677,7 +1742,7 @@ function createAppServer(options = {}) {
       const lines = text.split('\n');
       const segmentTotal = lines
         .filter((line) => line.trim() && !line.trim().startsWith('#')).length;
-      if (lines.length > 3000 || segmentTotal > 800) {
+      if (lines.length > 6000 || segmentTotal > 2500) {
         res.status(502).type('text/plain').send('Playlist terlalu panjang.');
         return;
       }
@@ -2258,7 +2323,7 @@ if (require.main === module) {
   server.listen(port, () => {
     console.log(`Tasirin Streaming v${VERSION} jalan di port ${port} (node ${process.version})`);
     console.log(`Repository ekstensi: ${parseRepos(process.env.EXTENSION_REPOS).map(sanitizeUrlForLog).join(', ')}`);
-    console.log(`WARP proxy: ${warpDispatcher ? 'aktif (WARP_PROXY terisi)' : 'mati'}`);
+    console.log('WARP proxy: mati (sengaja, IP server sama buat semua penonton)');
   });
 }
 

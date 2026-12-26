@@ -122,7 +122,7 @@ function posterFetchQueued(url) {
         });
     };
     if (posterActive < POSTER_PENDING_MAX) run();
-    else if (posterQueue.length < 240) posterQueue.push(run);
+    else if (posterQueue.length < 140) posterQueue.push(run);
     else reject(new Error('antrean poster penuh'));
   });
 }
@@ -133,10 +133,10 @@ function prunePosterCache() {
   for (const img of document.images) if (img.src) shown.add(img.src);
   // Utamakan membuang yang tidak tampil; cap tetap keras walau semua
   // tampil/pending (yang tertua dibuang, blob-nya dicabut).
-  for (const pass of [0, 1]) {
+  for (const pass of [0]) {
     for (const [oldUrl, old] of [...posterCache]) {
       if (posterCache.size <= POSTER_CACHE_MAX) return;
-      if (pass === 0 && (!old.blobUrl || shown.has(old.blobUrl))) continue;
+      if (!old.blobUrl || shown.has(old.blobUrl)) continue; // jangan eviksi pending/tampil
       posterCache.delete(oldUrl);
       old.cancelled = true;
       if (old.blobUrl) URL.revokeObjectURL(old.blobUrl);
@@ -531,7 +531,17 @@ function joinRoom() {
       (Array.isArray(msg.chat) ? msg.chat : []).forEach((m) => renderChat(m, true));
       // Stop tertunda sudah dikirim: jangan muat lagi film lama.
       if (!stopPending) {
-        applyState(msg.state && typeof msg.state === 'object' ? msg.state : null);
+        const st = msg.state && typeof msg.state === 'object' ? msg.state : null;
+        if (st && !st.url && currentUrl && joinedOnce) {
+          // Room baru sesudah deploy/blip: film host lokal jangan
+          // dihentikan state kosong; siarkan ulang sebagai host.
+          amHost = true; hostId = myId;
+          if (hostSyncedUrl === currentUrl || currentTitle) {
+            sendSync('url', { url: currentUrl, title: currentTitle,
+              playing: !player.paused, position: player.currentTime || 0,
+              meta: lastSyncMeta || undefined });
+          }
+        } else applyState(st);
       }
       if (!joinedOnce) loadProviders().then(loadSections);
       joinedOnce = true;
@@ -642,8 +652,11 @@ $('chat-form').addEventListener('submit', (e) => {
 });
 
 let stopSyncToken = 0;
+let lastSyncMeta = null;
+let viewerOptOutKey = '';
 let pendingStopSync = false;
 function sendSync(action, extra = {}) {
+  if (action === 'url' && extra.meta) lastSyncMeta = extra.meta;
   if (action !== 'stop') { stopSyncToken++; pendingStopSync = false; }
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     // Stop saat putus tidak hilang: dikirim sesudah reconnect bila
@@ -948,6 +961,8 @@ async function applyState(state, action = '') {
     return;
   }
   const incomingKey = stateKeyOf(state);
+  if (viewerOptOutKey && incomingKey === viewerOptOutKey && hostId !== myId && action !== 'url') return;
+  if (action === 'url') viewerOptOutKey = '';
   // Anchor berulang untuk film yang gagal resolve tidak dicoba terus;
   // sync url baru (host retry) tetap dimuat walau judulnya sama.
   if (!currentUrl && failedStateKey && incomingKey === failedStateKey &&
@@ -1168,6 +1183,7 @@ async function loadProviders() {
 // Mode 18+ hanya tersimpan sesudah konfirmasi umur; refresh
 // memulihkannya (gerbang server adult=1 tetap berlaku).
 let adultMode = localStore.get('adult-mode') === '1';
+if (adultMode) localStore.set('adult-mode', '1'); // tulis ulang cookie gate stream
 renderAdultToggle();
 // Provider dewasa layout thumbnail lebar 1 kolom + klik langsung
 // putar (sama seperti XVideos).
@@ -1783,7 +1799,7 @@ async function openDetail(item, directPlay = false) {
           document.body.classList.remove('playing');
           player.playbackRate = 1;
           stopEngines();
-          if (amHost) sendSync('stop');
+          if (amHost) sendSync('stop'); else viewerOptOutKey = currentStateKey;
           amHost = false; hostSyncedUrl = '';
           currentTitle = ''; currentUrl = ''; resumeArmedKey = '';
         };
@@ -1929,7 +1945,7 @@ $('stop-playing').addEventListener('click', () => {
   sourcesSeq++; detailSeq++;
   applySeq++;
   if (attemptCleanup) attemptCleanup();
-  if (amHost) sendSync('stop');
+  if (amHost) sendSync('stop'); else viewerOptOutKey = currentStateKey;
   player.pause();
   player.playbackRate = 1;
   currentUrl = '';

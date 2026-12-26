@@ -576,6 +576,9 @@ const WESTERN_COUNTRIES = new Set([
 // Bentuk upstream aneh (objek/array) jangan jadi "[object Object]".
 const textOf = (value) => (typeof value === 'string' ||
   typeof value === 'number' ? String(value) : '');
+const isAdultSubject = (x) => Boolean(x && (x.isPornographic ||
+  /\badult\b/i.test(textOf(x.genre)) ||
+  /\b18\+\b/.test(textOf(x.title || x.name))));
 function allowedContent(item, strictWestern = false, adult = false, allowIndia = false) {
   const title = textOf(item.title || item.name).trim();
   if (!title || (!adult && item.isPornographic)) return false;
@@ -927,7 +930,7 @@ async function mobileDetailFull(detailPath) {
     rating: textOf(data.imdbRatingValue),
     description: textOf(data.description),
     detailPath: slugOf(data.detailUrl) || String(data.detailPath || id),
-    adult: Boolean(data.isPornographic), provider: 'moviebox',
+    adult: isAdultSubject(data), provider: 'moviebox',
     dubs,
     episodes,
   };
@@ -962,7 +965,7 @@ async function detailInner(detailPath) {
     country: textOf(subject.countryName), rating: textOf(subject.imdbRatingValue),
     description: textOf(subject.description),
     detailPath: textOf(subject.detailPath) || detailPath,
-    adult: Boolean(subject.isPornographic), provider: 'moviebox',
+    adult: isAdultSubject(subject), provider: 'moviebox',
     dubs: (Array.isArray(subject.dubs) ? subject.dubs : []).filter(Boolean).map((d) => ({ id: String(d.subjectId || ''), label: String(d.lanName || ''), detailPath: String(d.detailPath || '') })).filter((d) => d.id),
     episodes,
   };
@@ -1071,15 +1074,18 @@ async function sources(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
 async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
   const h5 = detailPath && !/^\d+$/.test(String(detailPath))
     ? await detail(detailPath).catch(() => null) : null;
-  const info = h5 ? {} : await mobileDetail(id).catch(() => ({}));
+  const info = await mobileDetail(id).catch(() => ({}));
+  // id dan detailPath wajib judul yang sama/dub-nya: cek dewasa
+  // tidak boleh pada judul normal sementara sumber judul lain.
+  if (h5 && h5.id && String(h5.id) !== String(id) &&
+      !(h5.dubs || []).some((d) => String(d.id) === String(id)) &&
+      !adultAllowed) throw new Error('id/detailPath tidak cocok');
   // Gerbang konsisten dengan detail: judul yang diketahui dewasa
   // (isPornographic) tidak boleh keluar lewat /sources tanpa
   // adult=1, dan flag-nya diteruskan ke meta stream server.
-  const detailKnown = Boolean(h5 || (info && (info.title || info.name || info.subjectId)));
-  const knownAdult = Boolean((h5 && h5.adult) ||
-    (info && info.isPornographic) ||
-    /\badult\b/i.test(textOf(info && info.genre)) ||
-    /\b18\+\b/.test(textOf(info && (info.title || info.name))));
+  const detailKnown = Boolean((h5 && (h5.id || h5.title)) ||
+    (info && (info.title || info.name || info.subjectId)));
+  const knownAdult = Boolean(isAdultSubject(h5) || isAdultSubject(info));
   // Fail-closed: detail gagal total = status dewasa tak diketahui,
   // jangan keluarkan sumber di mode normal.
   if (!detailKnown && !adultAllowed) throw new Error('status konten tidak diketahui');

@@ -848,7 +848,7 @@ test('audit menyeluruh 2026-12-26: meta adult dari registry, cap konkurensi, WS 
   assert.match(server, /wsByIp\.get\(wsIp\)/);
   assert.match(server, /joinTimer/);
   assert.match(server, /createHmac\('sha256', roomLogSalt\)/);
-  assert.match(server, /<Location\\b/);
+  assert.match(server, /rewriteDashManifest/);
   const app = fs.readFileSync('public/app.js', 'utf8');
   assert.match(app, /currentAdult && amHost\) sendSync\('stop'\)/);
   assert.match(app, /isAdult = Boolean\(detail\.adult \|\| isAdult\);\s*detail\.adult = isAdult;/);
@@ -1077,7 +1077,7 @@ test('audit v0.20.85 server: cap per-IP, gerbang adult, meta, log, stream', asyn
   assert.equal(stop.state.url, '');
 });
 
-test('audit v0.20.87 section adult flag, poster attr, media bersarang, sync klien', async (t) => {
+test('audit v0.20.88 section adult flag, poster attr, media bersarang, sync klien', async (t) => {
   const { posterFromBlock, parseMediaDefinitions, mediaEndpointOf } =
     require('../providers/adult-common');
   // data-src placeholder tidak menelan src asli.
@@ -1129,7 +1129,14 @@ test('audit loop1 state adult tersaring, dash, stop, poster', async () => {
   assert.match(server, /hideAdult/);
   assert.match(server, /csweb-adult-mode=1/);
   assert.match(server, /broadcastState/);
-  assert.match(server, /segmentTotal > 800/);
+  assert.match(server, /segmentTotal > 2500/);
   assert.match(app, /sourcesSeq\+\+; detailSeq\+\+;\n  applySeq\+\+/);
   assert.match(app, /pathname\.startsWith\('\/\/'\)/);
+});
+test('audit loop2 dash linear, cache key, adult subject', async () => {
+  const fs=require('fs'); const path=require('path');
+  const server=fs.readFileSync(path.join(__dirname,'..','server.js'),'utf8');
+  assert.match(server,/rewriteDashManifest/);
+  assert.match(server,/JSON\.stringify\(\[provider\.id,'home'/);
+  assert.doesNotMatch(server,/connect-src 'self' ws: wss: https:/);
 });
