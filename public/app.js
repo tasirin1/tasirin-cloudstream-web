@@ -761,7 +761,11 @@ async function loadBrowse(append, manual = false) {
     ? `${api}/search?q=${encodeURIComponent(browseMode.key)}&page=${page}${browseMode.adult ? '&adult=1' : ''}`
     : `${api}/home?section=${encodeURIComponent(browseMode.key)}&page=${page}`;
   try {
-    const data = await apiFetch(url).then((r) => r.json());
+    const data = await apiFetch(url).then(async (r) => {
+      const text = await r.text();
+      try { return JSON.parse(text); }
+      catch { throw new Error(`server balas ${r.status}, coba lagi ya`); }
+    });
     if (seq !== browseSeq) return;
     if (data.error) throw new Error(data.error);
     if (!append) $('movie-grid').innerHTML = '';

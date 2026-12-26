@@ -561,34 +561,42 @@ async function home(sectionKey, page = 1) {
     // Tab Midnight 18+ MovieBox = tabId 9 di tab-operating. Isi tab
     // cuma etalase modul; katalog penuhnya di operating-module/item-list
     // per modul (tabCode), jadi gabungkan semuanya.
-    const data = await dataOf(
-      `/wefeed-mobile-bff/tab-operating?page=1&pageSize=24&tabId=9`,
-      { adult: true });
+    const data = await Promise.race([
+      dataOf(`/wefeed-mobile-bff/tab-operating?page=1&pageSize=24&tabId=9`,
+        { adult: true }).catch(() => null),
+      new Promise((r) => setTimeout(() => r(null), 8000)),
+    ]);
+    if (!data) return mobileSearch('hentai', page, true);
     const raw = deepSubjects(data);
     const codes = [];
     const seenCode = new Set();
     const walk = (node, depth = 0) => {
-      if (!node || depth > 8 || codes.length >= 10) return;
+      if (!node || depth > 8 || codes.length >= 6) return;
       if (Array.isArray(node)) { node.forEach((x) => walk(x, depth + 1)); return; }
       if (typeof node !== 'object') return;
-      const code = node.tabCode || node.code || node.opCode;
+      const code = node.tabCode || node.opCode;
       if (typeof code === 'string' && code && !seenCode.has(code)) {
         seenCode.add(code); codes.push(code);
       }
       Object.values(node).forEach((x) => walk(x, depth + 1));
     };
     walk(data);
-    const lists = await Promise.all(codes.map((tabCode) =>
+    const lists = await Promise.race([
+      Promise.all(codes.map((tabCode) =>
       dataOf('/wefeed-mobile-bff/operating-module/item-list', {
         method: 'POST', adult: true,
         body: { tabId: 9, tabCode, page, perPage: 50 },
-      }).then((d) => deepSubjects(d)).catch(() => [])));
+      }).then((d) => deepSubjects(d)).catch(() => []))),
+      new Promise((r) => setTimeout(() => r([]), 10000)),
+    ]);
     for (const list of lists) raw.push(...list);
     // Pelengkap: pencarian kata kunci dewasa digabung.
     if (page === 1) {
-      const extra = await Promise.all(
-        ['hentai', 'vivamax', 'ullu', 'erotic'].map((q) =>
-          mobileSearch(q, 1, true).catch(() => [])));
+      const extra = await Promise.race([
+        Promise.all(['hentai', 'vivamax', 'ullu', 'erotic'].map((q) =>
+          mobileSearch(q, 1, true).catch(() => []))),
+        new Promise((r) => setTimeout(() => r([]), 8000)),
+      ]);
       const items = toItems(raw, { adult: true });
       const seen = new Set(items.map((x) => x.id));
       for (const list of extra) {
