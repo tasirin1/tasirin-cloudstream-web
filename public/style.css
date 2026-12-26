@@ -474,3 +474,10 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 #player-seek{margin:0 -.6rem;width:calc(100% + 1.2rem)}
 #danmaku{bottom:3rem}
 .player-wrap:fullscreen{margin:0}
+
+/* Perbaikan player: benar-benar full-bleed, tombol tengah selalu ada
+   saat kontrol tampil, Berhenti kecil saja. */
+#player-box{width:100vw;margin-left:calc(50% - 50vw);margin-right:0}
+#player-big-play.hidden{display:grid;place-items:center;opacity:1;pointer-events:auto}
+#stop-playing{flex:none!important}
+#player-box .row{justify-content:flex-start}

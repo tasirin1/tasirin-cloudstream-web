@@ -412,7 +412,7 @@ test('seek bar tipis tanpa bingkai input', () => {
 test('player ala YouTube full-bleed tanpa bezel', () => {
   const fs = require('fs');
   const css = fs.readFileSync('public/style.css', 'utf8');
-  assert.match(css, /#player-box\{margin:0 -\.8rem\}/);
+  assert.match(css, /#player-box\{width:100vw;margin-left:calc\(50% - 50vw\)/);
   assert.match(css, /\.player-wrap\{border-radius:0/);
   const html = fs.readFileSync('public/index.html', 'utf8');
   assert.ok(html.includes('id="player-cc"'));

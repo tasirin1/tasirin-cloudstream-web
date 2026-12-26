@@ -1071,7 +1071,6 @@ function showControls() {
 function refreshPlayerUi() {
   const playing = !player.paused && !player.ended;
   $('player-big-play').textContent = playing ? '⏸' : '▶';
-  $('player-big-play').classList.toggle('hidden', playing || !currentUrl);
   $('player-time').textContent =
     `${fmtTime(player.currentTime)} / ${fmtTime(player.duration)}`;
   if (player.duration && document.activeElement !== $('player-seek')) {
