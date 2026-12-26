@@ -51,8 +51,9 @@ function posterBlob(url) {
     return hit.promise;
   }
   const entry = { blobUrl: '', promise: null };
-  entry.promise = apiFetch(`/api/poster?u=${encodeURIComponent(url)}`)
-    .then((r) => { if (!r.ok) throw new Error(`poster ${r.status}`); return r.blob(); })
+  const fetchPoster = () => apiFetch(`/api/poster?u=${encodeURIComponent(url)}`)
+    .then((r) => { if (!r.ok) throw new Error(`poster ${r.status}`); return r.blob(); });
+  entry.promise = fetchPoster().catch(() => fetchPoster())
     .then((blob) => { entry.blobUrl = URL.createObjectURL(blob); return entry.blobUrl; })
     .catch(() => { posterCache.delete(url); return ''; });
   posterCache.set(url, entry);
