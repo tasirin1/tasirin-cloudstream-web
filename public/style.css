@@ -513,7 +513,7 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 
 /* Katalog XVideos: thumbnail lebar 16:9 ala YouTube, judul di bawah.
    Hanya .thumb-grid (provider xvideos); katalog lain tetap poster. */
-#movie-grid.thumb-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:.9rem .6rem}
+#movie-grid.thumb-grid{grid-template-columns:repeat(1,minmax(0,1fr))!important;gap:1.1rem}
 @media(min-width:900px){
   #movie-grid.thumb-grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))!important;gap:1.1rem .8rem}
 }

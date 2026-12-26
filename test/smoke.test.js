@@ -501,7 +501,7 @@ test('katalog xvideos thumbnail 16:9 ala YouTube, lain tetap poster', () => {
   assert.match(app, /classList\.toggle\('thumb-grid',\s*\(browseMode\.providerId \|\| activeProviderId\) === 'xvideos'\)/);
   assert.match(app, /const isThumb = item\.provider === 'xvideos'/);
   assert.match(app, /thumb-duration/);
-  assert.match(css, /#movie-grid\.thumb-grid\{grid-template-columns:repeat\(2/);
+  assert.match(css, /#movie-grid\.thumb-grid\{grid-template-columns:repeat\(1,minmax\(0,1fr\)\)!important/);
   assert.match(css, /\.thumb-card img\{[^}]*aspect-ratio:16\/9;object-fit:cover/);
   // Poster tegak katalog lain tidak berubah.
   assert.match(css, /\.movie-card img \{ aspect-ratio: 2\/3; object-fit: cover;/);
