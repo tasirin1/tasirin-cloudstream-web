@@ -536,7 +536,12 @@ test('xvideos klik thumbnail langsung putar, resolusi di player saja', () => {
 test('kategori xvideos banyak, semua 18+ dan path tag valid', async () => {
   const xv = require('../providers').get('xvideos');
   const sections = await xv.sections();
-  assert.ok(sections.length >= 28, `kategori cuma ${sections.length}`);
+  assert.ok(sections.length >= 29, `kategori cuma ${sections.length}`);
+  // Kategori awal/default = trending paling banyak ditonton dunia
+  // (/best); kategori tersimpan pengguna tetap menang di klien
+  // (findIndex saved, baru jatuh ke indeks 0 = trending ini).
+  assert.equal(sections[0].key, 'trending');
+  assert.match(sections[0].name, /Trending Dunia/);
   for (const s of sections) assert.match(s.name, /18\+/);
   const keys = sections.map((s) => s.key);
   for (const k of ['milf', 'teen', 'big-tits', 'anal', 'lesbian', 'latina',
@@ -545,7 +550,11 @@ test('kategori xvideos banyak, semua 18+ dan path tag valid', async () => {
     'massage', 'public']) assert.ok(keys.includes(k), `kategori ${k} hilang`);
   assert.equal(xv._sectionPath('milf', 1), '/tags/milf');
   assert.equal(xv._sectionPath('milf', 2), '/tags/milf/1');
-  assert.equal(xv._sectionPath('ngawur', 1), '/');
+  assert.equal(xv._sectionPath('trending', 1), '/best');
+  assert.equal(xv._sectionPath('trending', 2, new Date(Date.UTC(2026, 11, 26))),
+    '/best/2026-11/1');
+  assert.equal(xv._sectionPath('terbaru', 1), '/');
+  assert.equal(xv._sectionPath('ngawur', 1), '/best');
 });
 
 test('sumber/mode/kategori persisten sesudah refresh (cookie+localStorage)', () => {

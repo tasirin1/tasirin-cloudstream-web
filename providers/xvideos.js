@@ -11,7 +11,13 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
 
 // [key, label, path dasar] — slug tag terverifikasi keluar item
 // 2026-12-26 (24-27 item per kategori dari xvideos.com/tags/<slug>).
+// Kategori pertama = default saat pertama buka XVideos (kategori
+// tersimpan pengguna tetap menang di klien): /best adalah tangga
+// "Best of <bulan lalu>" xvideos.com, paling banyak ditonton dunia
+// bulan itu (terverifikasi 2026-12-26: redirect /best/2026-11,
+// 27 item, halaman 2 /best/2026-11/1 item berbeda).
 const SECTIONS = [
+  ['trending', '🔞 Trending Dunia 18+', '/best'],
   ['terbaru', '🔞 Terbaru 18+', null],
   ['indonesia', '🔞 Indonesia 18+', '/lang/indonesia'],
   ['asian', '🔞 Asian 18+', '/c/Asian_Woman-32'],
@@ -42,10 +48,20 @@ const SECTIONS = [
   ['cosplay', '🔞 Cosplay 18+', '/tags/cosplay'],
 ];
 
-function sectionPath(key, page) {
+function sectionPath(key, page, now = new Date()) {
   const p = Math.min(50, Math.max(1, parseInt(page, 10) || 1));
   const found = SECTIONS.find(([k]) => k === key);
-  if (!found || !found[2]) return p === 1 ? '/' : `/new/${p - 1}`;
+  // Trending (dan key tak dikenal, jatuh ke default): halaman 1
+  // /best biar xvideos sendiri yang redirect ke bulan tangga
+  // terakhir; halaman berikut butuh segmen bulan itu (/best/1
+  // cuma redirect balik halaman 1), jadi hitung bulan lalu.
+  if (!found || found[0] === 'trending') {
+    if (p === 1) return '/best';
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    return `/best/${ym}/${p - 1}`;
+  }
+  if (!found[2]) return p === 1 ? '/' : `/new/${p - 1}`;
   return p === 1 ? found[2] : `${found[2]}/${p - 1}`;
 }
 
