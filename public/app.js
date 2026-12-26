@@ -914,8 +914,12 @@ function selectedCaption() {
 // player membuka menu overlay di dalam player-wrap (ikut fullscreen).
 function closeQualityMenu() {
   const menu = $('player-quality-menu');
-  if (menu) menu.classList.add('hidden');
   const gear = $('player-quality');
+  if (menu) {
+    const hadFocus = menu.contains(document.activeElement);
+    menu.classList.add('hidden');
+    if (hadFocus && gear) gear.focus({ preventScroll: true });
+  }
   if (gear) gear.setAttribute('aria-expanded', 'false');
 }
 function clearPlayerSources() {
@@ -1795,8 +1799,12 @@ async function openDetail(item, directPlay = false) {
         const seq = ++applySeq;
         sourceButtons.forEach((btn, i) =>
           btn.classList.toggle('active', i === index));
-        markPlayerQuality(index,
-          data.sources[index] && data.sources[index].quality);
+        // Gear film ini baru dirender saat attempt benar-benar
+        // mulai; membuka detail judul lain tidak menimpa gear
+        // film yang sedang diputar host.
+        renderPlayerQuality(sourceLabels, (i) => sourceStarted
+          ? attempt(i, player.currentTime || 0, player.paused)
+          : attempt(i));
         cancelPendingAttempt();
         let source = data.sources[index];
         if (source && source.proxyPending &&
@@ -1918,6 +1926,8 @@ async function openDetail(item, directPlay = false) {
           cleanup();
           amHost = true;
           hostSyncedUrl = currentUrl;
+          markPlayerQuality(index,
+            data.sources[index] && data.sources[index].quality);
           resumeArmedKey = isAdult ? '' : resumeKey;
           // History hanya sesudah metadata terbukti bisa diputar,
           // dan tidak untuk judul 18+ (ditandai dari kartu/detail,
@@ -1998,11 +2008,6 @@ async function openDetail(item, directPlay = false) {
         list.appendChild(btn);
       });
       if (!direct) sourceBox.append(heading, list);
-      // Menu gear di dalam player buat semua provider; ganti
-      // resolusi sesudah mulai memutar mempertahankan posisi+jeda.
-      renderPlayerQuality(sourceLabels, (index) => sourceStarted
-        ? attempt(index, player.currentTime || 0, player.paused)
-        : attempt(index));
       if (autoPlay && data.sources.length) attempt(0);
     } catch (err) {
       if (seq !== sourcesSeq) return;
@@ -2247,16 +2252,22 @@ $('player-full').innerHTML = ICON.full;
 $('player-danmaku').innerHTML = ICON.chat;
 // Judul di gradien atas mengikuti teks now-playing di bawah player.
 const syncPlayerTitle = () => {
-  const t = $('now-playing').textContent
-    .replace(/^(Diputar buat room|Memuat)\s*/, '').replace(/\.\.\.$/, '');
-  $('player-title').textContent = t;
+  const raw = $('now-playing').textContent;
+  // Pesan status/hitung mundur bukan judul: pertahankan judul lama.
+  if (/^(Kamu penonton|Episode berikutnya|Sumber ini|Proksi gagal|URL sumber|Host room|Semua sumber|Memuat sumber)/.test(raw)) return;
+  const t = raw
+    .replace(/^(Diputar buat room:?|Diputar [^:]{1,40}:|Memuat|Dilanjut dari [\d:]+ —)\s*/, '')
+    .replace(/\.\.\.$/, '');
+  if (t) $('player-title').textContent = t;
 };
 new MutationObserver(syncPlayerTitle).observe($('now-playing'),
   { childList: true, characterData: true, subtree: true });
 syncPlayerTitle();
 // Volume persisten; penonton boleh atur suara sendiri (tidak ikut sync).
-const savedVolume = Number(localStore.get('volume'));
-if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
+const savedVolumeRaw = localStore.get('volume');
+const savedVolume = Number(savedVolumeRaw);
+if (savedVolumeRaw !== null && savedVolumeRaw !== '' &&
+    Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1) {
   player.volume = savedVolume;
 }
 player.muted = localStore.get('muted') === 'on';
@@ -2286,12 +2297,15 @@ function setControlsHidden(hidden) {
     el.tabIndex = hidden ? -1 : 0;
   });
 }
+let controlsPointerHeld = false;
 function scheduleControlsHide() {
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(() => {
+    if (controlsPointerHeld) { scheduleControlsHide(); return; }
     const menu = $('player-quality-menu');
-    if (menu && !menu.classList.contains('hidden')) {
-      scheduleControlsHide(); // menu terbuka: coba lagi, jangan mati
+    if (menu && !menu.classList.contains('hidden') &&
+        Date.now() - Number(menu.dataset.openedAt || 0) < 8000) {
+      scheduleControlsHide(); // menu baru dibuka: beri waktu memilih
       return;
     }
     // Pause/ended: kontrol tetap tampil. Timer tidak perlu diulang:
@@ -2303,12 +2317,24 @@ function showControls() {
   setControlsHidden(false);
   scheduleControlsHide();
 }
+let lastPlayerIconState = '';
 function refreshPlayerUi() {
   const playing = !player.paused && !player.ended;
-  $('player-big-play').innerHTML = playing ? ICON.pause : ICON.play;
-  $('player-play').innerHTML = playing ? ICON.pause : ICON.play;
   const muted = player.muted || player.volume === 0;
-  $('player-mute').innerHTML = muted ? ICON.mute : ICON.vol;
+  const iconState = `${playing}|${muted}`;
+  if (iconState !== lastPlayerIconState) {
+    lastPlayerIconState = iconState;
+    $('player-big-play').innerHTML = playing ? ICON.pause : ICON.play;
+    $('player-play').innerHTML = playing ? ICON.pause : ICON.play;
+    $('player-mute').innerHTML = muted ? ICON.mute : ICON.vol;
+  }
+  $('player-mute').setAttribute('aria-pressed', String(muted));
+  const ccOn = Boolean($('subtitle-select').value);
+  $('player-cc').classList.toggle('off', !ccOn);
+  $('player-cc').setAttribute('aria-pressed', String(ccOn));
+  $('player-danmaku').setAttribute('aria-pressed', String(danmakuOn));
+  $('player-seek').setAttribute('aria-valuetext',
+    `${fmtTime(player.currentTime)} dari ${fmtTime(player.duration)}`);
   if (document.activeElement !== $('player-volume')) {
     $('player-volume').value = String(Math.round(player.volume * 100));
   }
@@ -2340,7 +2366,11 @@ function refreshPlayerUi() {
   $('player-danmaku').classList.toggle('off', !danmakuOn);
   $('danmaku').style.display = danmakuOn ? '' : 'none';
 }
+function cancelTapTimer() {
+  clearTimeout(tapTimer); tapTimer = null; lastTapAt = 0;
+}
 function togglePlay() {
+  cancelTapTimer();
   showControls();
   if (!canControl()) {
     $('now-playing').textContent =
@@ -2352,6 +2382,7 @@ function togglePlay() {
   else player.pause();
 }
 function seekBy(delta) {
+  cancelTapTimer();
   showControls();
   if (!canControl()) return;
   cancelAutoNext();
@@ -2362,20 +2393,28 @@ $('player-big-play').addEventListener('click', togglePlay);
 $('player-play').addEventListener('click', togglePlay);
 $('player-mute').addEventListener('click', () => {
   player.muted = !player.muted;
-  if (!player.muted && player.volume === 0) player.volume = 0.5;
+  if (!player.muted && player.volume === 0) {
+    player.volume = 0.5;
+    localStore.set('volume', String(player.volume));
+  }
   localStore.set('muted', player.muted ? 'on' : 'off');
   refreshPlayerUi();
 });
 $('player-volume').addEventListener('input', () => {
+  showControls();
   player.volume = Number($('player-volume').value) / 100;
   player.muted = player.volume === 0;
   localStore.set('volume', String(player.volume));
   localStore.set('muted', player.muted ? 'on' : 'off');
   refreshPlayerUi();
 });
+let episodeStepAt = 0;
 function episodeStep(delta) {
+  cancelTapTimer();
   showControls();
   if (!canControl()) return;
+  if (Date.now() - episodeStepAt < 800) return;
+  episodeStepAt = Date.now();
   if (episodeContext) {
     const { detail, se, ep, loadSources } = episodeContext;
     const episodes = detail.episodes || [];
@@ -2409,7 +2448,14 @@ $('player-cc').addEventListener('click', () => {
 // sebentar), double-tap kiri/kanan seek -/+10 detik.
 let tapTimer = null;
 let lastTapAt = 0;
+let playerPointerDownAt = 0;
+player.addEventListener('pointerdown', () => {
+  playerPointerDownAt = Date.now();
+});
 player.addEventListener('click', (e) => {
+  closeQualityMenu();
+  // Klik sesudah tekan lama bukan tap: jangan toggle play.
+  if (Date.now() - playerPointerDownAt > 500) return;
   const wrap = $('player-wrap');
   if (wrap.classList.contains('controls-hidden')) {
     showControls();
@@ -2424,6 +2470,7 @@ player.addEventListener('click', (e) => {
     const rect = player.getBoundingClientRect();
     const back = e.clientX < rect.left + rect.width / 2;
     seekBy(back ? -10 : 10);
+    if (!canControl()) return;
     // Kilas -10/+10 detik di sisi yang diketuk, ala YouTube.
     const flash = $('player-seek-flash');
     flash.textContent = back ? '−10 detik' : '+10 detik';
@@ -2465,6 +2512,7 @@ $('player-quality').addEventListener('click', (e) => {
   const menu = $('player-quality-menu');
   const opening = menu.classList.contains('hidden');
   menu.classList.toggle('hidden', !opening);
+  if (opening) menu.dataset.openedAt = String(Date.now());
   $('player-quality').setAttribute('aria-expanded', String(opening));
   showControls();
 });
@@ -2497,7 +2545,25 @@ for (const event of ['pause', 'ended']) {
 // Sentuh/klik tombol kontrol mana pun = aktivitas: tampilkan dan
 // mulai hitung 3 detik lagi. Video sendiri tidak di sini, tap-nya
 // ditangani handler click player (tap pertama hanya memunculkan).
-$('player-controls').addEventListener('pointerdown', showControls);
+$('player-controls').addEventListener('pointerdown', (e) => {
+  controlsPointerHeld = true;
+  cancelTapTimer();
+  const menu = $('player-quality-menu');
+  if (menu && !menu.classList.contains('hidden') &&
+      !menu.contains(e.target) && e.target !== $('player-quality')) {
+    closeQualityMenu();
+  }
+  showControls();
+});
+for (const event of ['pointerup', 'pointercancel']) {
+  document.addEventListener(event, () => {
+    if (controlsPointerHeld) {
+      controlsPointerHeld = false;
+      scheduleControlsHide();
+    }
+  });
+}
+$('player-controls').addEventListener('focusin', showControls);
 player.addEventListener('timeupdate', refreshPlayerUi);
 for (const event of ['waiting', 'stalled', 'seeking']) {
   player.addEventListener(event, () =>
@@ -2508,6 +2574,7 @@ for (const event of ['playing', 'canplay', 'seeked', 'pause', 'error']) {
     $('player-spinner').classList.add('hidden'));
 }
 document.addEventListener('keydown', (e) => {
+  cancelTapTimer();
   if ($('player-box').classList.contains('hidden')) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
   // Spasi di tombol fokus = klik tombol itu saja, jangan dobel toggle.

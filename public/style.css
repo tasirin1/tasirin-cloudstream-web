@@ -598,3 +598,10 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 /* Klik lama di player jangan memunculkan menu browser/callout:
    area player saja, chat tetap bisa diseleksi. */
 .player-wrap,.player-wrap *{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+/* Bar bawah player di portrait sempit: jangan meluber/terpotong. */
+@media(max-width:400px){
+  .player-row>button,.player-volume-group>button,#player-full{width:36px;height:36px;min-height:36px;padding:6px}
+  #player-time{font-size:.72rem;padding:0 .15rem}
+  #player-cc{font-size:.72rem;padding:.15rem .3rem}
+  #player-quality{font-size:.7rem;padding:.05rem .3rem}
+}

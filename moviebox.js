@@ -1065,7 +1065,7 @@ async function webPlayJson(host, endpoint, sid, slug, se, ep) {
   }
   host = parsed.origin;
   const referer = `${host}/spa/videoPlayPage/movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(sid)}&type=/movie/detail&detailSe=${encodeURIComponent(se)}&detailEp=${encodeURIComponent(ep)}&lang=en`;
-  const url = `${host}/wefeed-h5api-bff/subject/${endpoint}?subjectId=${encodeURIComponent(sid)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}`;
+  const url = `${host}/wefeed-h5api-bff/subject/${endpoint}?subjectId=${encodeURIComponent(sid)}&se=${encodeURIComponent(se)}&ep=${encodeURIComponent(ep)}&detailPath=${encodeURIComponent(slug)}`;
   const r = await fetchGuarded(url, {
     headers: {
       'user-agent': WEB_UA, accept: 'application/json',
@@ -1095,8 +1095,32 @@ function slugTrust(h5, info, id, detailPath) {
   if (!h5 || !h5.id) return { slug, verified: false, mismatch: false };
   const matches = String(h5.id) === String(id) ||
     (h5.dubs || []).some((d) => String(d.id) === String(id)) ||
-    dubsOf(info).some((d) => String(d.id) === String(h5.id));
+    (infoMatchesId(info, id) &&
+      dubsOf(info).some((d) => String(d.id) === String(h5.id)));
   return { slug, verified: matches, mismatch: !matches };
+}
+// Detail parsial tidak membuktikan status dewasa: detailKnown
+// butuh identitas cocok id/dub-nya DAN title DAN (genre atau flag
+// dewasa eksplisit). Info {subjectId: lain} / {title saja} /
+// {subjectId saja} adalah tidak diketahui, fail-closed di mode
+// normal. Flag adult hasil turunan detail() H5 tidak dihitung
+// sebagai flag eksplisit: genre-nya yang wajib ada di jalur itu.
+function infoMatchesId(info, id) {
+  if (!info || typeof info !== 'object') return false;
+  const sid = textOf(info.subjectId);
+  if (sid && sid === String(id)) return true;
+  return dubsOf(info).some((d) => d.id === String(id));
+}
+function detailKnownOf(h5, info, id, trust) {
+  const titleOf = (x) => textOf(x && (x.title || x.name)).trim();
+  const genreOf = (x) => textOf(x && x.genre).trim();
+  const explicitFlag = (x) => x && ['isPornographic', 'adult'].some(
+    (k) => typeof x[k] === 'boolean' || typeof x[k] === 'number');
+  const infoKnown = Boolean(infoMatchesId(info, id) && titleOf(info) &&
+    (genreOf(info) || explicitFlag(info)));
+  const h5Known = Boolean(trust && trust.verified && h5 &&
+    titleOf(h5) && genreOf(h5));
+  return infoKnown || h5Known;
 }
 async function sources(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
   // Deadline total: waterfall berhenti dan mengembalikan yang sudah
@@ -1105,6 +1129,8 @@ async function sources(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
     () => sourcesInner(id, detailPath, se, ep, adultAllowed));
 }
 async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false) {
+  se = Math.min(100, Math.max(0, parseInt(se, 10) || 0));
+  ep = Math.min(2000, Math.max(0, parseInt(ep, 10) || 0));
   const h5 = detailPath && !/^\d+$/.test(String(detailPath))
     ? await detail(detailPath, adultAllowed).catch(() => null) : null;
   const info = await mobileDetail(id, adultAllowed).catch(() => ({}));
@@ -1121,9 +1147,12 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   // tidak boleh keluar lewat /sources tanpa adult=1, dan flag-nya
   // diteruskan ke meta stream server. Identitas yang dihitung
   // hanya yang terverifikasi milik id ini.
-  const detailKnown = Boolean(trust.verified ||
-    (info && (info.title || info.name || info.subjectId)));
-  const knownAdult = Boolean(isAdultSubject(info) ||
+  const detailKnown = detailKnownOf(h5, info, id, trust);
+  // Info yang subjectId-nya bukan id ini/dub-nya adalah judul lain:
+  // flag dewasa, dub, detector, dan slug-nya tidak dipakai sama
+  // sekali, bukan cuma tidak dihitung detailKnown.
+  const infoUse = infoMatchesId(info, id) ? info : {};
+  const knownAdult = Boolean((infoUse === info && isAdultSubject(info)) ||
     (trust.verified && isAdultSubject(h5)) ||
     // Slug tak terverifikasi yang detail parsialnya berbau dewasa:
     // fail-closed, jangan tebak-tebak di mode normal.
@@ -1135,7 +1164,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
     throw new Error('sumber 18+ hanya di Mode 18+');
   }
   const dubs = trust.verified && h5 && h5.dubs.length
-    ? h5.dubs : dubsOf(info);
+    ? h5.dubs : dubsOf(infoUse);
   const wanted = [];
   const pick = (pattern) => {
     const dub = dubs.find((d) => pattern.test(d.label));
@@ -1227,7 +1256,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
   }
 
   // 2. File siap pakai di detail (resourceDetectors).
-  for (const detector of (Array.isArray(info && info.resourceDetectors) ? info.resourceDetectors : []).filter(Boolean)) {
+  for (const detector of (Array.isArray(infoUse && infoUse.resourceDetectors) ? infoUse.resourceDetectors : []).filter(Boolean)) {
     for (const res of (Array.isArray(detector.resolutionList) ? detector.resolutionList : []).filter(Boolean)) {
       if (ep > 0 && res.episode && res.episode !== ep) continue;
       if (se > 0 && res.se && res.se !== se) continue;
@@ -1264,7 +1293,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
       const slug = dub.detailPath || trustedSlug;
       if (!slug) continue;
       for (const signType of [1, 0]) {
-        const data = await h5Request(`/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(dub.id)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(slug)}&streamSignType=${signType}&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`, { refererPath: `movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&lang=id` }).catch(() => null);
+        const data = await h5Request(`/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(dub.id)}&se=${encodeURIComponent(se)}&ep=${encodeURIComponent(ep)}&detailPath=${encodeURIComponent(slug)}&streamSignType=${signType}&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1`, { refererPath: `movies/${encodeURIComponent(slug)}?id=${encodeURIComponent(dub.id)}&type=/movie/detail&lang=id` }).catch(() => null);
         const streams = Array.isArray(data && data.streams) ? data.streams : [];
         for (const stream of streams.filter(Boolean).slice(0, 30)) {
           const qualities = String(stream.resolutions || '').split(',').map((q) => parseInt(q, 10)).filter((q) => q > 0).slice(0, 12);
@@ -1275,7 +1304,7 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
     }
   }
   if (!out.length && se > 0 && ep > 0 && !deadlineExpired()) {
-    const slug = slugOf(info && info.detailUrl) || trustedSlug;
+    const slug = slugOf(infoUse && infoUse.detailUrl) || trustedSlug;
     const play = slug ? await webPlay(id, se, ep, slug) : null;
     for (const stream of (Array.isArray(play && play.streams) ? play.streams : []).filter(Boolean)) {
       const qualities = String(stream.resolutions || '').split(',')
@@ -1299,5 +1328,6 @@ async function sourcesInner(id, detailPath, se = 0, ep = 0, adultAllowed = false
 module.exports = {
   SECTIONS, home, search, detail, sources, clientToken,
   _test: { clientToken, toItem, canonicalUrl, xClientToken, xTrSignature,
-    isAdultSubject, allowedContent, isAllowedMovieboxHost, slugTrust },
+    isAdultSubject, allowedContent, isAllowedMovieboxHost, slugTrust,
+    detailKnownOf, infoMatchesId },
 };

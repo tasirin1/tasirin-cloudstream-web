@@ -453,7 +453,7 @@ test('player ala YouTube full-bleed tanpa bezel', () => {
   assert.match(app, /if \(!player\.paused && !player\.ended\) setControlsHidden\(true\)/);
   assert.match(app, /for \(const event of \['play', 'playing'\]\)/);
   assert.match(app, /for \(const event of \['pause', 'ended'\]\) \{\s*player\.addEventListener\(event, \(\) => \{\s*clearTimeout\(controlsTimer\);\s*setControlsHidden\(false\);/);
-  assert.match(app, /\$\('player-controls'\)\.addEventListener\('pointerdown', showControls\)/);
+  assert.match(app, /\$\('player-controls'\)\.addEventListener\('pointerdown', \(e\) => \{/);
   assert.match(css, /\.player-wrap\.controls-hidden #player-controls\{[^}]*opacity:0/);
   // Tombol tengah ikon saja: tanpa lingkaran gelap, area ketuk
   // tetap >=56px, ikon ber-bayangan tipis.
@@ -1374,4 +1374,48 @@ test('audit loop7 klien: retry gen, state key, host recheck, pending, promosi', 
   assert.match(client, /slugVerified/);
   assert.ok(!client.includes('dub.detailPath || detailPath'),
     'slug mentah klien masih dipakai');
+});
+
+test('audit v0.20.99 dash escape, suffix tenant, slug, player', () => {
+  const fs = require('node:fs');
+  const { rewriteDashManifest, registrableDomain } = require('../server');
+  // Injeksi atribut XML lewat &quot; tidak boleh mem-bypass proksi.
+  const dash = rewriteDashManifest(
+    '<MPD><SegmentTemplate media="https://cdn.example/x&quot; ' +
+    'initialization=&quot;https:evil.example"/></MPD>',
+    '/api/stream/ID/');
+  assert.ok(!dash.includes('initialization="https:'), dash);
+  assert.match(dash, /media="\/api\/stream\/ID\/x&quot;/);
+  const dash2 = rewriteDashManifest(
+    '<?xml-stylesheet href="https://evil.example/x.xsl"?>' +
+    '<MPD><SegmentTemplate media="sub&sol;seg.m4s" ' +
+    'initialization="%2e%2e/%2e%2e/etc"/></MPD>', '/api/stream/ID/');
+  assert.ok(!dash2.includes('evil.example'), dash2);
+  assert.match(dash2, /initialization="\/api\/stream\/ID\/etc"/);
+  // Tenant suffix regional/negara tidak se-domain.
+  assert.notEqual(
+    registrableDomain('tenant.eastus.1.azurestaticapps.net'),
+    registrableDomain('other.eastus.1.azurestaticapps.net'));
+  assert.equal(registrableDomain('a.example.co.ke'), 'example.co.ke');
+  assert.equal(registrableDomain('b.other.co.ke'), 'other.co.ke');
+  assert.equal(registrableDomain('99.89.10'), '99.89.10');
+  assert.notEqual(registrableDomain('a.cloudfunctions.net'),
+    registrableDomain('b.cloudfunctions.net'));
+  assert.notEqual(registrableDomain('x.blogspot.co.id'),
+    registrableDomain('y.blogspot.co.id'));
+  // Info judul lain tidak memverifikasi slug; flag null bukan eksplisit.
+  const mb = require('../moviebox');
+  assert.equal(mb._test.slugTrust({ id: '555', dubs: [] },
+    { subjectId: '999', dubs: [{ subjectId: '555' }] },
+    '123', 'slug-lain').verified, false);
+  assert.equal(mb._test.detailKnownOf(null,
+    { subjectId: '123', title: 'X', adult: null }, '123', null), false);
+  // Player: volume awal, CC sinkron, tap batal, menu gear tertutup.
+  const app = fs.readFileSync('public/app.js', 'utf8');
+  assert.match(app, /savedVolumeRaw !== null/);
+  assert.match(app, /\$\('player-cc'\)\.classList\.toggle\('off', !ccOn\)/);
+  assert.match(app, /function cancelTapTimer\(\)/);
+  assert.match(app, /playerPointerDownAt > 500/);
+  assert.match(app, /menu\.dataset\.openedAt/);
+  assert.match(app, /controlsPointerHeld/);
 });
