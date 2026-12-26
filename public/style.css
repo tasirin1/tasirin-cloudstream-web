@@ -492,3 +492,8 @@ button{padding:.22rem .6rem;font-size:.78rem;min-height:32px}
 
 /* Ruang bawah supaya tombol Chat melayang tidak menutupi baris terakhir. */
 #app-screen{padding-bottom:5.5rem}
+
+/* Bezel samping tipis: poster mepet tepi layar. */
+.layout { padding: .35rem; }
+#movie-grid { gap: .35rem; }
+#movie-grid .movie-card { border-radius: 8px; }
